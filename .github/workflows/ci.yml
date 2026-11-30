@@ -1,0 +1,69 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        cc: [gcc, clang]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: make CC=${{ matrix.cc }} CFLAGS='-O2 -fstack-protector-strong -fPIE -Werror'
+      - name: Test
+        run: make test
+      - name: Test with sanitizers
+        run: >
+          make clean test CC=${{ matrix.cc }} CPPFLAGS=
+          CFLAGS='-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Werror'
+          LDFLAGS='-fsanitize=address,undefined'
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-format shellcheck mandoc
+      - run: make lint
+      - name: Static analysis
+        run: make CFLAGS='-O2 -fanalyzer -Werror'
+
+  clipboard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth xsel wl-clipboard sway
+      - name: X11 with xsel
+        run: |
+          if command -v xclip; then echo "xclip is installed; xsel would not be tested"; exit 1; fi
+          xvfb-run -a sh tests/clipboard.sh ./cpath
+      - run: sudo apt-get install -y --no-install-recommends xclip
+      - name: X11 with xclip
+        run: xvfb-run -a sh tests/clipboard.sh ./cpath
+      - name: Wayland with wl-clipboard
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c /dev/null &
+          for _ in $(seq 50); do
+            for socket in "$XDG_RUNTIME_DIR"/wayland-[0-9]; do
+              [ -S "$socket" ] && export WAYLAND_DISPLAY="${socket##*/}"
+            done
+            [ -n "${WAYLAND_DISPLAY:-}" ] && break
+            sleep 0.1
+          done
+          sh tests/clipboard.sh ./cpath
