@@ -22,6 +22,15 @@ jobs:
         run: make CC=${{ matrix.cc }} CFLAGS='-O2 -fstack-protector-strong -fPIE -Werror'
       - name: Test
         run: make test
+      - name: Install and uninstall
+        run: |
+          root="$RUNNER_TEMP/root"
+          make install DESTDIR="$root"
+          test -x "$root/usr/local/bin/cpath"
+          test -f "$root/usr/local/share/man/man1/cpath.1"
+          make uninstall DESTDIR="$root"
+          test ! -e "$root/usr/local/bin/cpath"
+          test ! -e "$root/usr/local/share/man/man1/cpath.1"
       - name: Test with sanitizers
         run: >
           make clean test CC=${{ matrix.cc }} CPPFLAGS=

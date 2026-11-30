@@ -96,8 +96,8 @@ git push origin v0.1.0
 ```
 
 The release workflow builds static x86_64 and aarch64 binaries. It then
-creates a draft GitHub release with those binaries, their checksums and the
-changelog entry. Nothing is public until you publish the draft.
+creates a draft GitHub release with those binaries, a source tarball (the
+same one `make dist` produces), their checksums and the changelog entry. Nothing is public until you publish the draft.
 
 ## Limitations
 
