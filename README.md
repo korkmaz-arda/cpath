@@ -1,0 +1,95 @@
+# cpath
+
+Copy the absolute path of a file to the clipboard.
+
+```
+$ cpath notes.txt
+$ cpath ../src
+$ cpath "dir with spaces/file.txt"
+```
+
+cpath prints nothing on success. The clipboard holds only the path, with no
+quotes and no trailing newline.
+
+## Behavior
+
+- The path must exist. Any type of file is accepted, including directories.
+- `.`, `..` and symbolic links are resolved to give a canonical path. A
+  symbolic link in the final component is kept: `cpath /usr/bin/python3`
+  copies `/usr/bin/python3`, not its target. Its directory is still resolved.
+- Relative paths are resolved from the physical working directory. If the
+  shell's `$PWD` goes through a symlinked directory, the copied path shows
+  where it really is.
+- Paths containing control characters, such as a newline or an escape
+  sequence, are refused, because pasting them into a terminal can run
+  commands. `--allow-control-chars` copies them anyway.
+- A path starting with `-` needs `--` first: `cpath -- -file`.
+
+The exit status is 0 on success, 1 if the path can't be resolved or copied,
+and 2 for usage errors. Errors go to stderr. See `man cpath` for details.
+
+## Requirements
+
+Linux with a Wayland or X11 session and a clipboard tool:
+
+- Wayland: [wl-clipboard](https://github.com/bugaevc/wl-clipboard)
+- X11: xclip or xsel
+
+cpath runs `wl-copy` when `WAYLAND_DISPLAY` is set, and otherwise `xclip` or
+`xsel` when `DISPLAY` is set. These tools keep running in the background to
+serve the clipboard, since on both X11 and Wayland whoever owns the clipboard
+has to stay alive to answer pastes. On Debian and Ubuntu, install them with
+`apt install wl-clipboard` or `apt install xclip`.
+
+## Install
+
+Building needs a C compiler and make.
+
+```
+git clone https://github.com/korkmaz-arda/cpath
+cd cpath
+make
+sudo make install
+```
+
+This installs `cpath` and its man page under `/usr/local`. `PREFIX` and
+`DESTDIR` work as usual, for example `make install PREFIX="$HOME/.local"`.
+`make uninstall` with the same variables removes them.
+
+## Development
+
+```
+make test                      # tests with a stub clipboard tool
+make lint                      # clang-format, shellcheck, mandoc
+sh tests/clipboard.sh ./cpath  # round trip through the real clipboard
+```
+
+CI builds with gcc and clang and runs the tests, including under ASan and
+UBSan. It also runs the round trip against real X11 sessions (Xvfb with xclip
+and with xsel) and a Wayland session (headless sway with wl-clipboard).
+
+## Releasing
+
+The version lives in the Makefile. To release, update `VERSION` and
+`CHANGELOG.md`, commit, then tag and push:
+
+```
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The release workflow builds static x86_64 and aarch64 binaries. It then
+creates a draft GitHub release with those binaries, their checksums and the
+changelog entry. Nothing is public until you publish the draft.
+
+## Limitations
+
+- Linux only.
+- Tested with xclip on GNOME (X11), with xclip and xsel on Xvfb, and with
+  wl-clipboard on sway. Not yet tested on GNOME or KDE Wayland sessions.
+- Only the clipboard is set, not the primary selection.
+- One path per invocation.
+
+## License
+
+MIT
