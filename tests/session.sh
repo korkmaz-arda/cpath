@@ -78,7 +78,8 @@ if [ "$session" = gnome ]; then
 	keyboard=
 	for _ in $(seq 100); do
 		caps=$(WAYLAND_DEBUG=1 timeout 5 wl-paste --list-types 2>&1 |
-			sed -n 's/.*wl_seat@[0-9]*\.capabilities(\([0-9]*\)).*/\1/p')
+			sed -n 's/.*wl_seat@[0-9]*\.capabilities(\([0-9]*\)).*/\1/p' |
+			tail -n 1)
 		if [ $((${caps:-0} & 2)) -ne 0 ]; then
 			keyboard=yes
 			break
