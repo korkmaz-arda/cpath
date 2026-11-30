@@ -41,11 +41,12 @@ static const struct {
 
 #define NTOOLS (sizeof tools / sizeof tools[0])
 
-#define USAGE "usage: cpath [--allow-control-chars] [--] <path>\n"
+#define USAGE "usage: cpath [--allow-control-chars] [--] [path]\n"
 
 static const char help[] = USAGE
 	"\n"
-	"Copy the absolute path of <path> to the clipboard.\n"
+	"Copy the absolute path of path, or of the current directory, to the\n"
+	"clipboard.\n"
 	"\n"
 	"options:\n"
 	"  --allow-control-chars  copy paths that contain control characters\n"
@@ -371,11 +372,8 @@ int main(int argc, char *argv[])
 		}
 	}
 
-	if (!arg) {
-		report(NULL, "missing path");
-		fputs(USAGE, stderr);
-		return 2;
-	}
+	if (!arg)
+		arg = ".";
 	if (!*arg) {
 		report(NULL, "empty path");
 		return 1;

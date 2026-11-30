@@ -38,15 +38,16 @@ done
 failures=0
 total=0
 
-# run ARGS...: run cpath in $work with the environment set by $path,
+# run ARGS...: run cpath in $rundir with the environment set by $path,
 # $display and $wayland; sets $status, $out and $err.
 path=$stubs
 display=:0
 wayland=
+rundir=$work
 run() {
 	rm -f "$clip" "$clip.argv"
 	(
-		cd "$work" || exit 99
+		cd "$rundir" || exit 99
 		unset WAYLAND_DISPLAY DISPLAY
 		[ -n "$display" ] && export DISPLAY="$display"
 		[ -n "$wayland" ] && export WAYLAND_DISPLAY="$wayland"
@@ -142,6 +143,15 @@ copies "symlink with trailing slash" "$w/realdir" linkdir/
 copies "symlink then .." "$w" linkdir/..
 copies "symlink after .." "$w/link" sub/../link
 
+# No path
+copies "no argument copies cwd" "$w"
+copies "no argument after --" "$w" --
+mkdir "$tmp/cw$nl"
+rundir="$tmp/cw$nl"
+fails "cwd with newline refused" 1 ".: path contains control characters"
+copies "cwd with newline allowed" "$tmp/cw$nl" --allow-control-chars
+rundir=$work
+
 # Control characters
 fails "newline refused" 1 "new?line: path contains control characters" "$nl"
 fails "escape refused" 1 "esc?[31m: path contains control characters" "$esc"
@@ -158,7 +168,6 @@ long=$(printf '%05000d' 0 | tr 0 a)
 fails "overlong name" 1 "name too long" "$long"
 
 # Usage
-fails "no arguments" 2 "missing path"
 fails "two arguments" 2 "too many arguments" file file
 fails "unknown option" 2 "--bogus: unknown option" --bogus
 fails "unknown short option" 2 "-x: unknown option" -x

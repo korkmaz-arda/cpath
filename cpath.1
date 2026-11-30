@@ -5,15 +5,16 @@ cpath \- copy the absolute path of a file to the clipboard
 .B cpath
 .RB [ \-\-allow\-control\-chars ]
 .RB [ \-\- ]
-.I path
+.RI [ path ]
 .br
 .B cpath
 .BR \-h | \-\-help | \-V | \-\-version
 .SH DESCRIPTION
 .B cpath
 resolves
-.I path
-to an absolute, canonical path and copies it to the clipboard.
+.IR path ,
+or the current directory if no path is given, to an absolute, canonical
+path and copies it to the clipboard.
 The clipboard receives the path exactly, with no quoting and no trailing
 newline.
 Nothing is printed on success.
@@ -95,6 +96,7 @@ If unset,
 is used.
 .SH EXAMPLES
 .EX
+$ cpath
 $ cpath notes.txt
 $ cpath ../src
 $ cpath "dir with spaces/file"

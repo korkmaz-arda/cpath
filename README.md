@@ -6,7 +6,10 @@ Copy the absolute path of a file to the clipboard.
 $ cpath notes.txt
 $ cpath ../src
 $ cpath "dir with spaces/file.txt"
+$ cpath
 ```
+
+Without a path, cpath copies the current directory.
 
 cpath prints nothing on success. The clipboard holds only the path, with no
 quotes and no trailing newline.
