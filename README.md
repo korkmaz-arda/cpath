@@ -92,20 +92,26 @@ and with xsel) and a Wayland session (headless sway with wl-clipboard).
 ## Releasing
 
 The version lives only in the Makefile, and CI checks that `CHANGELOG.md` has
-an entry for it. To release, update `VERSION` and the changelog, commit, then
-tag and push:
+an entry for it. Changes waiting for a release are listed under
+`## Unreleased`. To release, set `VERSION`, rename that heading to the
+version, commit, then tag and push:
 
 ```
-git tag v0.1.0
+git tag -a v0.1.0 -m "cpath 0.1.0"
 git push origin v0.1.0
 ```
 
-Every push already builds and tests the release artifacts: static x86_64 and
-aarch64 binaries, as tarballs and as Debian packages, the latter installed and
-removed again as a test. A tag also checks that it matches the version, and
-creates a draft GitHub release with those artifacts, a source tarball (the
-same one `make dist` produces), their checksums and the changelog entry.
-Nothing is public until you publish the draft.
+Every push and pull request builds the release artifacts and checks them:
+static x86_64 and aarch64 binaries, packaged as tarballs and `.deb`s. The
+workflow checks that the binaries are static and lints the `.deb`s with
+lintian. It runs the test suite against the unpacked tarball, against the
+installed package on Debian, and against the tarball on Alpine and Fedora. It
+also builds everything a second time on a separate runner and compares the
+checksums. A tag also checks that it matches the version, then creates a
+draft GitHub release with the artifacts, a source tarball (the same one
+`make dist` produces), `SHA256SUMS` and the changelog entry. Finally it
+downloads the uploaded assets and checks them against `SHA256SUMS`. Nothing
+is public until you publish the draft.
 
 ## Limitations
 

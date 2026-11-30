@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Include the changelog in the release tarballs.
+- Version the Debian package as `0.1.0-1` and ship the changelogs, file
+  checksums and lintian overrides in it, so that lintian reports no errors or
+  warnings.
+
 ## 0.1.0
 
 Initial release.

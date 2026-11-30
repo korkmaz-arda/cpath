@@ -1,6 +1,6 @@
 name: release
 
-# Every push and pull request builds and tests the release artifacts. Only
+# Every push and pull request builds and checks the release artifacts. Only
 # a tag such as v0.1.0 publishes them, as a draft release: nothing is public
 # until the draft is published by hand.
 
@@ -13,7 +13,148 @@ on:
 permissions: {}
 
 jobs:
+  # Each architecture is built twice, on separate runners, so that the
+  # reproducible job can compare the two.
   build:
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64]
+        build: [1, 2]
+        include:
+          - arch: x86_64
+            deb_arch: amd64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            deb_arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    env:
+      ARCH: ${{ matrix.arch }}
+      DEB_ARCH: ${{ matrix.deb_arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools lintian
+      - name: Build
+        run: |
+          make CC=musl-gcc CFLAGS='-O2 -fstack-protector-strong -fPIE' LDFLAGS='-static-pie -s'
+          strip --remove-section=.comment cpath
+      - name: Check that the binary is static
+        run: |
+          if readelf -l cpath | grep -q 'program interpreter' ||
+            readelf -d cpath | grep -q NEEDED; then
+            echo "cpath is not statically linked"
+            exit 1
+          fi
+      - run: make test
+      - name: Version
+        run: |
+          version=$(./cpath --version | cut -d ' ' -f 2)
+          {
+            echo "VERSION=$version"
+            echo "DEB_VERSION=$version-1"
+            echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)"
+          } >>"$GITHUB_ENV"
+          case $GITHUB_REF in
+          refs/tags/*) test "v$version" = "$GITHUB_REF_NAME" ;;
+          esac
+      - name: Tarball
+        run: |
+          name="cpath-$VERSION-$ARCH-linux"
+          mkdir -p "dist/$name"
+          cp cpath cpath.1 README.md CHANGELOG.md LICENSE "dist/$name/"
+          tar -C dist --sort=name --mtime="@$SOURCE_DATE_EPOCH" \
+            --owner=0 --group=0 --numeric-owner -cf - "$name" |
+            gzip -n >"dist/$name.tar.gz"
+      - name: Test tarball
+        run: |
+          name="cpath-$VERSION-$ARCH-linux"
+          test "$(tar -tzf "dist/$name.tar.gz" | LC_ALL=C sort | tr '\n' ' ')" = \
+            "$name/ $name/CHANGELOG.md $name/LICENSE $name/README.md $name/cpath $name/cpath.1 "
+          tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
+          sh tests/test.sh "$RUNNER_TEMP/$name/cpath"
+      - name: Debian package
+        env:
+          MAINTAINER: Arda Korkmaz <109353825+korkmaz-arda@users.noreply.github.com>
+        run: |
+          root="$RUNNER_TEMP/deb"
+          doc="$root/usr/share/doc/cpath"
+          make install DESTDIR="$root" PREFIX=/usr
+          gzip -9n "$root/usr/share/man/man1/cpath.1"
+          install -Dm644 LICENSE "$doc/copyright"
+          # The upstream changelog, and the Debian one that Debian revision
+          # -1 of the package calls for.
+          gzip -9n <CHANGELOG.md >"$doc/changelog.gz"
+          printf '%s\n' "cpath ($DEB_VERSION) unstable; urgency=medium" "" \
+            "  * Package upstream release $VERSION." "" \
+            " -- $MAINTAINER  $(date -R -u -d "@$SOURCE_DATE_EPOCH")" |
+            gzip -9n >"$doc/changelog.Debian.gz"
+          install -Dm644 /dev/stdin "$root/usr/share/lintian/overrides/cpath" <<EOF
+          # A static PIE has the ELF type of a shared library.
+          cpath: shared-library-lacks-prerequisites
+          # Released upstream, not uploaded to Debian: no ITP bug to close.
+          cpath: initial-upload-closes-no-bugs
+          EOF
+          mkdir "$root/DEBIAN"
+          (cd "$root" && find usr -type f | LC_ALL=C sort | xargs md5sum) >"$root/DEBIAN/md5sums"
+          cat >"$root/DEBIAN/control" <<EOF
+          Package: cpath
+          Version: $DEB_VERSION
+          Architecture: $DEB_ARCH
+          Maintainer: $MAINTAINER
+          Installed-Size: $(du -sk "$root/usr" | cut -f 1)
+          Section: utils
+          Priority: optional
+          Recommends: wl-clipboard | xclip | xsel
+          Homepage: https://github.com/korkmaz-arda/cpath
+          Description: copy the absolute path of a file to the clipboard
+           cpath resolves a path to its canonical absolute form and copies it to
+           the clipboard through wl-copy, xclip or xsel, or through the terminal
+           with OSC 52.
+          EOF
+          dpkg-deb --root-owner-group -Zxz --build "$root" "dist/cpath_${DEB_VERSION}_$DEB_ARCH.deb"
+      - name: Lint Debian package
+        run: lintian --fail-on error,warning --display-info "dist/cpath_${DEB_VERSION}_$DEB_ARCH.deb"
+      - name: Test Debian package
+        run: |
+          deb="dist/cpath_${DEB_VERSION}_$DEB_ARCH.deb"
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+          sudo dpkg -i "$deb"
+          test "$(cpath --version)" = "cpath $VERSION"
+          man -w cpath
+          sudo dpkg -r cpath
+          test ! -e /usr/bin/cpath
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.arch }}-${{ matrix.build }}
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+          if-no-files-found: error
+
+  reproducible:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+      - name: Compare the two builds of each architecture
+        run: |
+          cd dist
+          for arch in x86_64 aarch64; do
+            diff <(cd "$arch-1" && sha256sum -- *) <(cd "$arch-2" && sha256sum -- *)
+          done
+
+  # Install or unpack the artifacts on other distributions and run the test
+  # suite against them there.
+  distros:
+    needs: build
     strategy:
       matrix:
         include:
@@ -33,70 +174,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
-      - name: Build
-        run: make CC=musl-gcc CFLAGS='-O2 -fstack-protector-strong -fPIE' LDFLAGS='-static-pie -s'
-      - run: make test
-      - name: Version
-        run: |
-          version=$(./cpath --version | cut -d ' ' -f 2)
-          echo "VERSION=$version" >>"$GITHUB_ENV"
-          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >>"$GITHUB_ENV"
-          case $GITHUB_REF in
-          refs/tags/*) test "v$version" = "$GITHUB_REF_NAME" ;;
-          esac
-      - name: Tarball
-        run: |
-          name="cpath-$VERSION-$ARCH-linux"
-          mkdir -p "dist/$name"
-          cp cpath cpath.1 README.md LICENSE "dist/$name/"
-          tar -C dist --sort=name --mtime="@$SOURCE_DATE_EPOCH" \
-            --owner=0 --group=0 --numeric-owner -cf - "$name" |
-            gzip -n >"dist/$name.tar.gz"
-      - name: Debian package
-        run: |
-          root="$RUNNER_TEMP/deb"
-          make install DESTDIR="$root" PREFIX=/usr
-          gzip -9n "$root/usr/share/man/man1/cpath.1"
-          install -Dm644 LICENSE "$root/usr/share/doc/cpath/copyright"
-          mkdir "$root/DEBIAN"
-          cat >"$root/DEBIAN/control" <<EOF
-          Package: cpath
-          Version: $VERSION
-          Architecture: $DEB_ARCH
-          Maintainer: Arda Korkmaz <109353825+korkmaz-arda@users.noreply.github.com>
-          Installed-Size: $(du -sk "$root/usr" | cut -f 1)
-          Section: utils
-          Priority: optional
-          Recommends: wl-clipboard | xclip | xsel
-          Homepage: https://github.com/korkmaz-arda/cpath
-          Description: copy the absolute path of a file to the clipboard
-           cpath resolves a path to its canonical absolute form and copies it to
-           the clipboard through wl-copy, xclip or xsel, or through the terminal
-           with OSC 52.
-          EOF
-          dpkg-deb --root-owner-group -Zxz --build "$root" "dist/cpath_${VERSION}_$DEB_ARCH.deb"
-      - name: Test Debian package
-        run: |
-          deb="dist/cpath_${VERSION}_$DEB_ARCH.deb"
-          dpkg-deb --info "$deb"
-          dpkg-deb --contents "$deb"
-          sudo dpkg -i "$deb"
-          test "$(cpath --version)" = "cpath $VERSION"
-          man -w cpath
-          sudo dpkg -r cpath
-          test ! -e /usr/bin/cpath
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ matrix.arch }}
-          path: |
-            dist/*.tar.gz
-            dist/*.deb
-          if-no-files-found: error
+          name: ${{ matrix.arch }}-1
+          path: ${{ runner.temp }}/dist
+      - name: Debian stable, .deb
+        run: >
+          docker run --rm -v "$PWD:/w:ro" -v "$RUNNER_TEMP/dist:/dist:ro" -w /w debian:stable-slim
+          sh -c "dpkg -i /dist/cpath_*_$DEB_ARCH.deb && sh tests/test.sh /usr/bin/cpath"
+      - name: Alpine, tarball
+        run: >
+          docker run --rm -v "$PWD:/w:ro" -v "$RUNNER_TEMP/dist:/dist:ro" -w /w alpine:latest
+          sh -c "apk add -q --no-cache coreutils diffutils util-linux-misc &&
+          tar -xzf /dist/cpath-*-$ARCH-linux.tar.gz -C /tmp && sh tests/test.sh /tmp/cpath-*/cpath"
+      - name: Fedora, tarball
+        run: >
+          docker run --rm -v "$PWD:/w:ro" -v "$RUNNER_TEMP/dist:/dist:ro" -w /w fedora:latest
+          sh -c "dnf install -yq diffutils util-linux-script >/dev/null &&
+          tar -xzf /dist/cpath-*-$ARCH-linux.tar.gz -C /tmp && sh tests/test.sh /tmp/cpath-*/cpath"
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, reproducible, distros]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -106,6 +205,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: '*-1'
           path: dist
           merge-multiple: true
       - name: Release notes
@@ -122,3 +222,10 @@ jobs:
           sha256sum -- *.tar.gz *.deb >SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "cpath ${GITHUB_REF_NAME#v}" --notes-file ../notes.md -- *.tar.gz *.deb SHA256SUMS
+      - name: Verify the uploaded assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/uploaded"
+          cd "$RUNNER_TEMP/uploaded"
+          sha256sum -c SHA256SUMS
