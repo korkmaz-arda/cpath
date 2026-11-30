@@ -48,6 +48,16 @@ both X11 and Wayland whoever owns the clipboard has to stay alive to answer
 pastes. On Debian and Ubuntu, install them with `apt install wl-clipboard` or
 `apt install xclip`.
 
+### Over SSH
+
+With no display, `cpath -o` (`--osc52`) copies through the terminal instead,
+using the OSC 52 escape sequence. The path then reaches the clipboard of the
+machine the terminal runs on, which is what you want over SSH. Terminals such
+as kitty, WezTerm, foot, Alacritty and xterm (with `allowWindowOps`) support
+it; VTE-based ones such as GNOME Terminal ignore it. Inside tmux, enable
+`set -g set-clipboard on`. Terminals do not reply to OSC 52, so cpath cannot
+tell whether the copy worked. That is why it is off unless asked for.
+
 ## Install
 
 Building needs a C compiler and make.
@@ -95,6 +105,8 @@ changelog entry. Nothing is public until you publish the draft.
 - Tested with xclip on GNOME (X11), with xclip and xsel on Xvfb, and with
   wl-clipboard on sway. Not yet tested on GNOME or KDE Wayland sessions.
 - Only the clipboard is set, not the primary selection.
+- OSC 52 was tested only by checking the bytes cpath writes, not against
+  real terminals.
 - One path per invocation.
 
 ## License

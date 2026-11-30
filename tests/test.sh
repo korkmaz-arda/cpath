@@ -39,7 +39,9 @@ failures=0
 total=0
 
 # run ARGS...: run cpath in $rundir with the environment set by $path,
-# $display and $wayland; sets $status, $out and $err.
+# $display and $wayland; sets $status, $out and $err. setsid detaches it
+# from any terminal, so no test can write to the developer's.
+detach=$(command -v setsid) && detach="$detach -w"
 path=$stubs
 display=:0
 wayland=
@@ -51,7 +53,8 @@ run() {
 		unset WAYLAND_DISPLAY DISPLAY
 		[ -n "$display" ] && export DISPLAY="$display"
 		[ -n "$wayland" ] && export WAYLAND_DISPLAY="$wayland"
-		CLIP=$clip PATH=$path exec "$bin" "$@"
+		# shellcheck disable=SC2086 # $detach is a command and its option
+		CLIP=$clip PATH=$path exec $detach "$bin" "$@"
 	) >"$tmp/out" 2>"$tmp/err"
 	status=$?
 	out=$(cat "$tmp/out")
@@ -275,6 +278,60 @@ reports "every tool fails" 1 \
 	"$(printf 'cpath: %s: exited with status 1\n' wl-copy xclip xsel)" file
 unset STUB_EXIT
 wayland=
+
+# OSC 52
+copies "--osc52 with a display uses the tool" "$w/file" -o file
+display=
+fails "no display hints at --osc52" 1 "use --osc52 to copy through the terminal" file
+display=:0
+
+# osc52 NAME EXPECTED ARGS...: run cpath with no display inside a pseudo-
+# terminal; it must exit 0 and write nothing but an OSC 52 sequence holding
+# exactly EXPECTED, encoded as base64(1) does.
+script=$(command -v script)
+osc52() {
+	name=$1 expected=$2
+	shift 2
+	total=$((total + 1))
+	(cd "$work" && exec env -u WAYLAND_DISPLAY -u DISPLAY CLIP="$clip" \
+		PATH="$stubs" "$script" -qec "$bin $*" /dev/null) \
+		</dev/null >"$tmp/tty"
+	status=$?
+	payload=$(sed -n 's/^\x1b]52;c;\([A-Za-z0-9+/=]*\)\x07$/\1/p' "$tmp/tty")
+	if [ "$status" -ne 0 ]; then
+		fail "$name" "status $status" "output: $(cat -v "$tmp/tty")"
+	elif [ -z "$payload" ] ||
+		[ "$(printf '\033]52;c;%s\a' "$payload" | od -An -c)" != \
+			"$(od -An -c "$tmp/tty")" ]; then
+		fail "$name" "unexpected output: $(cat -v "$tmp/tty")"
+	elif [ "$payload" != "$(printf '%s' "$expected" | base64 -w0)" ]; then
+		fail "$name" "expected: $expected" \
+			"got: $(printf '%s' "$payload" | base64 -d 2>&1)"
+	fi
+}
+
+if [ -n "$script" ] && [ -n "$detach" ]; then
+	touch "$work/x" "$work/xx" "$work/xxx"
+	for name in x xx xxx; do
+		osc52 "osc52 $name" "$w/$name" -o "$name"
+	done
+	osc52 "--osc52" "$w/x" --osc52 x
+
+	display=
+	fails "osc52 without a terminal" 1 "/dev/tty: " -o file
+	display=:0
+
+	total=$((total + 1))
+	(cd "$work" && exec env -u WAYLAND_DISPLAY -u DISPLAY "$script" -qec \
+		"$bin -o new*line" /dev/null) </dev/null >"$tmp/tty"
+	status=$?
+	if [ "$status" -ne 1 ] || grep -q ']52;' "$tmp/tty"; then
+		fail "osc52 refuses control characters" "status $status" \
+			"output: $(cat -v "$tmp/tty")"
+	fi
+else
+	echo "SKIP: OSC 52 tests need script(1) and setsid(1)"
+fi
 
 # Closed standard descriptors. Output to them is lost, so only the status
 # and the clipboard are checked.

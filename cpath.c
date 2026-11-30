@@ -9,6 +9,7 @@
 
 #define _GNU_SOURCE /* pipe2, strchrnul */
 
+#include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -41,7 +42,7 @@ static const struct {
 
 #define NTOOLS (sizeof tools / sizeof tools[0])
 
-#define USAGE "usage: cpath [--allow-control-chars] [--] [path]\n"
+#define USAGE "usage: cpath [-o] [--allow-control-chars] [--] [path]\n"
 
 static const char help[] = USAGE
 	"\n"
@@ -49,6 +50,7 @@ static const char help[] = USAGE
 	"clipboard.\n"
 	"\n"
 	"options:\n"
+	"  -o, --osc52            with no display, copy via the terminal\n"
 	"  --allow-control-chars  copy paths that contain control characters\n"
 	"  -h, --help             print this help and exit\n"
 	"  -V, --version          print the version and exit\n";
@@ -278,10 +280,53 @@ static bool run_tool(const char *file, char *const argv[], const char *text,
 }
 
 /*
+ * Copy text through the terminal with an OSC 52 escape sequence. Terminals
+ * do not reply, so success only means that the sequence was written.
+ */
+static bool copy_osc52(const char *text)
+{
+	static const char prefix[] = "\033]52;c;";
+	static const char base64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+				     "abcdefghijklmnopqrstuvwxyz0123456789+/";
+	size_t len = strlen(text);
+	/* The prefix, 4 base64 characters per 3 bytes rounded up, and BEL. */
+	size_t size = sizeof prefix - 1 + 4 * ((len + 2) / 3) + 1;
+	char *buf = xmalloc(size);
+	char *p = buf;
+
+	memcpy(p, prefix, sizeof prefix - 1);
+	p += sizeof prefix - 1;
+	for (size_t i = 0; i < len; i += 3) {
+		size_t n = len - i;
+		unsigned long v = (unsigned long)(unsigned char)text[i] << 16;
+
+		if (n > 1)
+			v |= (unsigned long)(unsigned char)text[i + 1] << 8;
+		if (n > 2)
+			v |= (unsigned char)text[i + 2];
+		*p++ = base64[v >> 18 & 63];
+		*p++ = base64[v >> 12 & 63];
+		*p++ = n > 1 ? base64[v >> 6 & 63] : '=';
+		*p++ = n > 2 ? base64[v & 63] : '=';
+	}
+	*p++ = '\a';
+	assert(p == buf + size);
+
+	int fd = open("/dev/tty", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+	bool ok = fd >= 0 && write_all(fd, buf, size) == 0;
+	if (!ok)
+		report("/dev/tty", strerror(errno));
+	if (fd >= 0)
+		close(fd);
+	free(buf);
+	return ok;
+}
+
+/*
  * Copy text with the first tool that works. Only tools whose display is set
  * are tried, in order; a failure is reported only if none of them works.
  */
-static bool copy(const char *text)
+static bool copy(const char *text, bool osc52)
 {
 	char errors[NTOOLS][64];
 	bool failed[NTOOLS] = {false};
@@ -313,10 +358,15 @@ static bool copy(const char *text)
 				report(tools[i].argv[0], errors[i]);
 		return false;
 	}
-	report(NULL, display ? "no clipboard tool found "
-			       "(install wl-clipboard, xclip or xsel)"
-			     : "no display found "
-			       "(WAYLAND_DISPLAY and DISPLAY are unset)");
+	if (display) {
+		report(NULL, "no clipboard tool found "
+			     "(install wl-clipboard, xclip or xsel)");
+		return false;
+	}
+	if (osc52)
+		return copy_osc52(text);
+	report(NULL, "no display found (WAYLAND_DISPLAY and DISPLAY are unset; "
+		     "use --osc52 to copy through the terminal)");
 	return false;
 }
 
@@ -339,6 +389,7 @@ static void open_standard_fds(void)
 int main(int argc, char *argv[])
 {
 	bool allow_control = false;
+	bool osc52 = false;
 	bool options = true;
 	const char *arg = NULL;
 
@@ -350,6 +401,9 @@ int main(int argc, char *argv[])
 		if (options && a[0] == '-' && a[1] != '\0') {
 			if (strcmp(a, "--") == 0) {
 				options = false;
+			} else if (strcmp(a, "-o") == 0 ||
+				   strcmp(a, "--osc52") == 0) {
+				osc52 = true;
 			} else if (strcmp(a, "--allow-control-chars") == 0) {
 				allow_control = true;
 			} else if (strcmp(a, "-h") == 0 ||
@@ -391,7 +445,7 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	bool ok = copy(path);
+	bool ok = copy(path, osc52);
 	free(path);
 	return ok ? 0 : 1;
 }

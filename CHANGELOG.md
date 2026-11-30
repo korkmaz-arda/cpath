@@ -9,5 +9,7 @@ Initial release.
 - Use wl-copy on Wayland, and xclip or xsel on X11. If a tool fails, try
   the next one.
 - Keep a symbolic link named as the final component instead of following it.
+- With `-o`/`--osc52` and no display, copy through the terminal with OSC 52,
+  for use over SSH.
 - Refuse paths containing control characters unless `--allow-control-chars`
   is given.

@@ -3,6 +3,7 @@
 cpath \- copy the absolute path of a file to the clipboard
 .SH SYNOPSIS
 .B cpath
+.RB [ \-o ]
 .RB [ \-\-allow\-control\-chars ]
 .RB [ \-\- ]
 .RI [ path ]
@@ -52,7 +53,23 @@ The tools are tried in that order, skipping any that are not installed.
 If one fails, the next is tried, and cpath reports an error only if all of
 them fail.
 Only the CLIPBOARD selection is set, not PRIMARY.
+.PP
+If neither variable is set and
+.B \-o
+is given, the path is sent to the terminal on
+.I /dev/tty
+as an OSC 52 escape sequence, which asks the terminal to set its own
+clipboard.
+This works over SSH, in terminals that support OSC 52; inside
+.BR tmux (1)
+it needs
+.BR "set \-g set\-clipboard on" .
+Terminals do not reply, so cpath cannot tell whether the terminal honoured
+the request.
 .SH OPTIONS
+.TP
+.BR \-o ", " \-\-osc52
+When there is no display, copy through the terminal with OSC 52.
 .TP
 .B \-\-allow\-control\-chars
 Copy the path even if it contains control characters (C0, DEL or C1).
@@ -101,6 +118,8 @@ $ cpath notes.txt
 $ cpath ../src
 $ cpath "dir with spaces/file"
 $ cpath \-\- \-file
+$ ssh host
+host$ cpath \-o logs/app.log
 .EE
 .SH SEE ALSO
 .BR realpath (1),
