@@ -238,6 +238,8 @@ display=:0
 
 path=$tmp/empty
 fails "no tool installed" 1 "no clipboard tool found" file
+fails "--osc52 with a display explains it is not used" 1 \
+	"--osc52 applies only when no display is set" -o file
 path=.:
 cp "$stubs/stub" "$work/xclip"
 fails "relative PATH entries are skipped" 1 "no clipboard tool found" file

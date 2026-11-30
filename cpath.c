@@ -397,8 +397,11 @@ static bool copy(const char *text, bool osc52)
 		return false;
 	}
 	if (display) {
-		report(NULL, "no clipboard tool found "
-			     "(install wl-clipboard, xclip or xsel)");
+		report(NULL, osc52 ? "no clipboard tool found (install "
+				     "wl-clipboard, xclip or xsel; --osc52 "
+				     "applies only when no display is set)"
+				   : "no clipboard tool found "
+				     "(install wl-clipboard, xclip or xsel)");
 		return false;
 	}
 	if (osc52)
