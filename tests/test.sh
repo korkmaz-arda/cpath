@@ -40,8 +40,10 @@ total=0
 
 # run ARGS...: run cpath in $rundir with the environment set by $path,
 # $display and $wayland; sets $status, $out and $err. setsid detaches it
-# from any terminal, so no test can write to the developer's.
-detach=$(command -v setsid) && detach="$detach -w"
+# from any terminal, so no test can write to the developer's. setsid forks,
+# losing the exit status, only when run by a process group leader, which the
+# subshell in run() never is. So it needs no -w, which BusyBox's lacks.
+detach=$(command -v setsid)
 path=$stubs
 display=:0
 wayland=
@@ -287,14 +289,16 @@ display=:0
 
 # osc52 NAME EXPECTED ARGS...: run cpath with no display inside a pseudo-
 # terminal; it must exit 0 and write nothing but an OSC 52 sequence holding
-# exactly EXPECTED, encoded as base64(1) does.
+# exactly EXPECTED, encoded as base64(1) does. script(1) takes a shell
+# command: the path of cpath goes through the environment, and ARGS, which
+# are literals here, into the command.
 script=$(command -v script)
 osc52() {
 	name=$1 expected=$2
 	shift 2
 	total=$((total + 1))
 	(cd "$work" && exec env -u WAYLAND_DISPLAY -u DISPLAY CLIP="$clip" \
-		PATH="$stubs" "$script" -qec "$bin $*" /dev/null) \
+		PATH="$stubs" BIN="$bin" "$script" -qec "exec \"\$BIN\" $*" /dev/null) \
 		</dev/null >"$tmp/tty"
 	status=$?
 	payload=$(sed -n 's/^\x1b]52;c;\([A-Za-z0-9+/=]*\)\x07$/\1/p' "$tmp/tty")
@@ -322,8 +326,9 @@ if [ -n "$script" ] && [ -n "$detach" ]; then
 	display=:0
 
 	total=$((total + 1))
-	(cd "$work" && exec env -u WAYLAND_DISPLAY -u DISPLAY "$script" -qec \
-		"$bin -o new*line" /dev/null) </dev/null >"$tmp/tty"
+	# shellcheck disable=SC2016 # $BIN is for the shell script(1) runs
+	(cd "$work" && exec env -u WAYLAND_DISPLAY -u DISPLAY BIN="$bin" \
+		"$script" -qec 'exec "$BIN" -o new*line' /dev/null) </dev/null >"$tmp/tty"
 	status=$?
 	if [ "$status" -ne 1 ] || grep -q ']52;' "$tmp/tty"; then
 		fail "osc52 refuses control characters" "status $status" \

@@ -185,6 +185,12 @@ jobs:
           docker run --rm -v "$PWD:/w:ro" -v "$RUNNER_TEMP/dist:/dist:ro" -w /w alpine:latest
           sh -c "apk add -q --no-cache coreutils diffutils util-linux-misc &&
           tar -xzf /dist/cpath-*-$ARCH-linux.tar.gz -C /tmp && sh tests/test.sh /tmp/cpath-*/cpath"
+      # BusyBox alone, as a minimal system has it: no script(1), so the OSC 52
+      # tests are skipped.
+      - name: Alpine with only BusyBox, tarball
+        run: >
+          docker run --rm -v "$PWD:/w:ro" -v "$RUNNER_TEMP/dist:/dist:ro" -w /w alpine:latest
+          sh -c "tar -xzf /dist/cpath-*-$ARCH-linux.tar.gz -C /tmp && sh tests/test.sh /tmp/cpath-*/cpath"
       - name: Fedora, tarball
         run: >
           docker run --rm -v "$PWD:/w:ro" -v "$RUNNER_TEMP/dist:/dist:ro" -w /w fedora:latest
