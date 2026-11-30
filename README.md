@@ -64,6 +64,32 @@ tell whether the copy worked. That is why it is off unless asked for.
 
 ## Install
 
+Each [release](https://github.com/korkmaz-arda/cpath/releases) has static
+binaries for x86_64 and aarch64 that run on any Linux distribution, packaged
+as a `.deb` and as a tarball, with their checksums in `SHA256SUMS`.
+
+On Debian and Ubuntu, download the `.deb` for your architecture (`amd64` or
+`arm64`) and install it. `sudo apt remove cpath` removes it again.
+
+```
+sudo apt install ./cpath_*_amd64.deb
+```
+
+On other distributions, unpack the tarball and install the binary and man
+page:
+
+```
+tar -xzf cpath-*-x86_64-linux.tar.gz
+cd cpath-*-x86_64-linux
+sudo install -Dm755 cpath /usr/local/bin/cpath
+sudo install -Dm644 cpath.1 /usr/local/share/man/man1/cpath.1
+```
+
+To check the downloads, run `sha256sum -c --ignore-missing SHA256SUMS` in the
+directory holding them.
+
+### From source
+
 Building needs a C compiler and make.
 
 ```
