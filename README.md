@@ -1,5 +1,9 @@
 # cpath
 
+[![ci](https://github.com/korkmaz-arda/cpath/actions/workflows/ci.yml/badge.svg)](https://github.com/korkmaz-arda/cpath/actions/workflows/ci.yml)
+[![version](https://img.shields.io/github/v/tag/korkmaz-arda/cpath?label=version)](https://github.com/korkmaz-arda/cpath/releases)
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Copy the absolute path of a file to the clipboard.
 
 ```
