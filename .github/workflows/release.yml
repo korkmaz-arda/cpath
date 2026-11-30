@@ -1,11 +1,14 @@
 name: release
 
-# Pushing a tag such as v0.1.0 builds static binaries and creates a draft
-# release. Nothing is public until the draft is published by hand.
+# Every push and pull request builds and tests the release artifacts. Only
+# a tag such as v0.1.0 publishes them, as a draft release: nothing is public
+# until the draft is published by hand.
 
 on:
   push:
+    branches: [main]
     tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+  pull_request:
 
 permissions: {}
 
@@ -15,14 +18,17 @@ jobs:
       matrix:
         include:
           - arch: x86_64
+            deb_arch: amd64
             runner: ubuntu-24.04
           - arch: aarch64
+            deb_arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
     env:
       ARCH: ${{ matrix.arch }}
+      DEB_ARCH: ${{ matrix.deb_arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,23 +37,65 @@ jobs:
       - name: Build
         run: make CC=musl-gcc CFLAGS='-O2 -fstack-protector-strong -fPIE' LDFLAGS='-static-pie -s'
       - run: make test
-      - name: Check version
-        run: test "$(./cpath --version)" = "cpath ${GITHUB_REF_NAME#v}"
-      - name: Package
+      - name: Version
         run: |
-          name="cpath-${GITHUB_REF_NAME#v}-$ARCH-linux"
+          version=$(./cpath --version | cut -d ' ' -f 2)
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >>"$GITHUB_ENV"
+          case $GITHUB_REF in
+          refs/tags/*) test "v$version" = "$GITHUB_REF_NAME" ;;
+          esac
+      - name: Tarball
+        run: |
+          name="cpath-$VERSION-$ARCH-linux"
           mkdir -p "dist/$name"
           cp cpath cpath.1 README.md LICENSE "dist/$name/"
-          tar -C dist --sort=name --mtime="@$(git log -1 --format=%ct)" \
+          tar -C dist --sort=name --mtime="@$SOURCE_DATE_EPOCH" \
             --owner=0 --group=0 --numeric-owner -cf - "$name" |
             gzip -n >"dist/$name.tar.gz"
+      - name: Debian package
+        run: |
+          root="$RUNNER_TEMP/deb"
+          make install DESTDIR="$root" PREFIX=/usr
+          gzip -9n "$root/usr/share/man/man1/cpath.1"
+          install -Dm644 LICENSE "$root/usr/share/doc/cpath/copyright"
+          mkdir "$root/DEBIAN"
+          cat >"$root/DEBIAN/control" <<EOF
+          Package: cpath
+          Version: $VERSION
+          Architecture: $DEB_ARCH
+          Maintainer: Arda Korkmaz <109353825+korkmaz-arda@users.noreply.github.com>
+          Installed-Size: $(du -sk "$root/usr" | cut -f 1)
+          Section: utils
+          Priority: optional
+          Recommends: wl-clipboard | xclip | xsel
+          Homepage: https://github.com/korkmaz-arda/cpath
+          Description: copy the absolute path of a file to the clipboard
+           cpath resolves a path to its canonical absolute form and copies it to
+           the clipboard through wl-copy, xclip or xsel, or through the terminal
+           with OSC 52.
+          EOF
+          dpkg-deb --root-owner-group -Zxz --build "$root" "dist/cpath_${VERSION}_$DEB_ARCH.deb"
+      - name: Test Debian package
+        run: |
+          deb="dist/cpath_${VERSION}_$DEB_ARCH.deb"
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+          sudo dpkg -i "$deb"
+          test "$(cpath --version)" = "cpath $VERSION"
+          man -w cpath
+          sudo dpkg -r cpath
+          test ! -e /usr/bin/cpath
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.arch }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
           if-no-files-found: error
 
   release:
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -71,6 +119,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          sha256sum -- *.tar.gz >SHA256SUMS
+          sha256sum -- *.tar.gz *.deb >SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "cpath ${GITHUB_REF_NAME#v}" --notes-file ../notes.md -- *.tar.gz SHA256SUMS
+            --title "cpath ${GITHUB_REF_NAME#v}" --notes-file ../notes.md -- *.tar.gz *.deb SHA256SUMS

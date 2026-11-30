@@ -87,17 +87,21 @@ and with xsel) and a Wayland session (headless sway with wl-clipboard).
 
 ## Releasing
 
-The version lives in the Makefile. To release, update `VERSION` and
-`CHANGELOG.md`, commit, then tag and push:
+The version lives only in the Makefile, and CI checks that `CHANGELOG.md` has
+an entry for it. To release, update `VERSION` and the changelog, commit, then
+tag and push:
 
 ```
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-The release workflow builds static x86_64 and aarch64 binaries. It then
-creates a draft GitHub release with those binaries, a source tarball (the
-same one `make dist` produces), their checksums and the changelog entry. Nothing is public until you publish the draft.
+Every push already builds and tests the release artifacts: static x86_64 and
+aarch64 binaries, as tarballs and as Debian packages, the latter installed and
+removed again as a test. A tag also checks that it matches the version, and
+creates a draft GitHub release with those artifacts, a source tarball (the
+same one `make dist` produces), their checksums and the changelog entry.
+Nothing is public until you publish the draft.
 
 ## Limitations
 
