@@ -1,6 +1,6 @@
 # Updated by release-please: see Releasing in CONTRIBUTING.md.
 # x-release-please-start-version
-VERSION = 0.1.0
+VERSION = 0.1.1
 # x-release-please-end
 
 PREFIX = /usr/local
