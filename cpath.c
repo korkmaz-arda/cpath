@@ -39,6 +39,8 @@ static const struct {
 	{"DISPLAY", {"xsel", "--clipboard", "--input", NULL}},
 };
 
+#define NTOOLS (sizeof tools / sizeof tools[0])
+
 #define USAGE "usage: cpath [--allow-control-chars] [--] <path>\n"
 
 static const char help[] = USAGE
@@ -226,13 +228,17 @@ static int write_all(int fd, const char *buf, size_t len)
 	return 0;
 }
 
-/* Run a clipboard tool with text as its standard input. */
-static bool run_tool(const char *file, char *const argv[], const char *text)
+/*
+ * Run a clipboard tool with text as its standard input. If it fails, say why
+ * in msg.
+ */
+static bool run_tool(const char *file, char *const argv[], const char *text,
+		     char *msg, size_t size)
 {
 	int fds[2];
 
 	if (pipe2(fds, O_CLOEXEC) != 0) {
-		report(argv[0], strerror(errno));
+		snprintf(msg, size, "%s", strerror(errno));
 		return false;
 	}
 
@@ -241,7 +247,7 @@ static bool run_tool(const char *file, char *const argv[], const char *text)
 	close(fds[0]);
 	if (err) {
 		close(fds[1]);
-		report(argv[0], strerror(err));
+		snprintf(msg, size, "%s", strerror(err));
 		return false;
 	}
 
@@ -253,23 +259,63 @@ static bool run_tool(const char *file, char *const argv[], const char *text)
 	int status;
 	while (waitpid(pid, &status, 0) < 0) {
 		if (errno != EINTR) {
-			report(argv[0], strerror(errno));
+			snprintf(msg, size, "%s", strerror(errno));
 			return false;
 		}
 	}
 
-	char msg[64];
 	if (WIFSIGNALED(status))
-		snprintf(msg, sizeof msg, "killed by signal %d",
-			 WTERMSIG(status));
+		snprintf(msg, size, "killed by signal %d", WTERMSIG(status));
 	else if (WEXITSTATUS(status) != 0)
-		snprintf(msg, sizeof msg, "exited with status %d",
+		snprintf(msg, size, "exited with status %d",
 			 WEXITSTATUS(status));
 	else if (write_err)
-		snprintf(msg, sizeof msg, "%s", strerror(write_err));
+		snprintf(msg, size, "%s", strerror(write_err));
 	else
 		return true;
-	report(argv[0], msg);
+	return false;
+}
+
+/*
+ * Copy text with the first tool that works. Only tools whose display is set
+ * are tried, in order; a failure is reported only if none of them works.
+ */
+static bool copy(const char *text)
+{
+	char errors[NTOOLS][64];
+	bool failed[NTOOLS] = {false};
+	bool display = false, found = false;
+
+	for (size_t i = 0; i < NTOOLS; i++) {
+		const char *value = getenv(tools[i].display);
+
+		if (!value || !*value)
+			continue;
+		display = true;
+
+		char *file = find_program(tools[i].argv[0]);
+		if (!file)
+			continue;
+		found = true;
+
+		bool ok = run_tool(file, tools[i].argv, text, errors[i],
+				   sizeof errors[i]);
+		free(file);
+		if (ok)
+			return true;
+		failed[i] = true;
+	}
+
+	if (found) {
+		for (size_t i = 0; i < NTOOLS; i++)
+			if (failed[i])
+				report(tools[i].argv[0], errors[i]);
+		return false;
+	}
+	report(NULL, display ? "no clipboard tool found "
+			       "(install wl-clipboard, xclip or xsel)"
+			     : "no display found "
+			       "(WAYLAND_DISPLAY and DISPLAY are unset)");
 	return false;
 }
 
@@ -287,32 +333,6 @@ static void open_standard_fds(void)
 	while (fd >= 0 && fd <= 2);
 	if (fd > 2)
 		close(fd);
-}
-
-static bool copy(const char *text)
-{
-	bool display = false;
-
-	for (size_t i = 0; i < sizeof tools / sizeof tools[0]; i++) {
-		const char *value = getenv(tools[i].display);
-
-		if (!value || !*value)
-			continue;
-		display = true;
-
-		char *file = find_program(tools[i].argv[0]);
-		if (file) {
-			bool ok = run_tool(file, tools[i].argv, text);
-			free(file);
-			return ok;
-		}
-	}
-
-	report(NULL, display ? "no clipboard tool found "
-			       "(install wl-clipboard, xclip or xsel)"
-			     : "no display found "
-			       "(WAYLAND_DISPLAY and DISPLAY are unset)");
-	return false;
 }
 
 int main(int argc, char *argv[])

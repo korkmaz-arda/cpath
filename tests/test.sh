@@ -17,13 +17,14 @@ work=$tmp/work
 mkdir "$stubs" "$work" "$tmp/empty"
 
 # The stub saves its name, arguments and input. STUB_EXIT, STUB_EARLY and
-# STUB_KILL make it fail; it also leaves a background process writing to
+# STUB_KILL make it fail, and STUB_FAIL=<tool> makes only that tool fail; it also leaves a background process writing to
 # its stdout, like the real tools do.
 cat >"$stubs/stub" <<'EOF'
 #!/bin/sh
 PATH=/usr/bin:/bin
 [ -n "${STUB_EARLY:-}" ] && exit 3
 [ -n "${STUB_KILL:-}" ] && kill -9 $$
+[ "${STUB_FAIL:-}" = "${0##*/}" ] && { cat >/dev/null; exit 1; }
 printf '%s\n' "${0##*/} $*" >"$CLIP.argv"
 cat >"$CLIP"
 (sleep 1; echo leaked; echo leaked >&2) &
@@ -221,21 +222,50 @@ path=$tmp/bad
 fails "non-executables are skipped" 1 "no clipboard tool found" file
 path=$stubs
 
-# tool_fails VAR MESSAGE: with the stub failing as VAR says, cpath exits 1
-# with exactly MESSAGE about xclip.
-tool_fails() {
+# reports NAME STATUS STDERR ARGS...: cpath exits with STATUS and writes
+# exactly STDERR, and nothing to stdout.
+reports() {
+	name=$1 expected=$2 message=$3
+	shift 3
 	total=$((total + 1))
-	export "$1=1"
-	run file
-	unset "$1"
-	if [ "$status" -ne 1 ] || [ "$err" != "cpath: xclip: $2" ]; then
-		fail "$1" "status $status" "stderr: $err"
+	run "$@"
+	if [ "$status" -ne "$expected" ] || [ "$err" != "$message" ] ||
+		[ -n "$out" ]; then
+		fail "$name" "status $status" "stderr: $err"
 	fi
 }
 
-tool_fails STUB_EXIT "exited with status 1"
-tool_fails STUB_EARLY "exited with status 3"
-tool_fails STUB_KILL "killed by signal 9"
+# With the stub failing for every tool, both X11 tools are tried and each
+# failure is reported.
+x11_failure() {
+	printf 'cpath: xclip: %s\ncpath: xsel: %s' "$1" "$1"
+}
+export STUB_EXIT=1
+reports "tool failure" 1 "$(x11_failure "exited with status 1")" file
+unset STUB_EXIT
+export STUB_EARLY=1
+reports "tool exits before reading" 1 "$(x11_failure "exited with status 3")" file
+unset STUB_EARLY
+export STUB_KILL=1
+reports "tool killed" 1 "$(x11_failure "killed by signal 9")" file
+unset STUB_KILL
+
+# Falling back to the next tool
+export STUB_FAIL=wl-copy
+wayland="wayland-0"
+copies "failing wl-copy falls back to xclip" "$w/file" file
+expect_tool "fallback tool" "xclip -selection clipboard -in"
+display=
+reports "no fallback without DISPLAY" 1 \
+	"cpath: wl-copy: exited with status 1" file
+display=:0
+unset STUB_FAIL
+
+export STUB_EXIT=1
+reports "every tool fails" 1 \
+	"$(printf 'cpath: %s: exited with status 1\n' wl-copy xclip xsel)" file
+unset STUB_EXIT
+wayland=
 
 # Closed standard descriptors. Output to them is lost, so only the status
 # and the clipboard are checked.

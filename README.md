@@ -35,11 +35,15 @@ Linux with a Wayland or X11 session and a clipboard tool:
 - Wayland: [wl-clipboard](https://github.com/bugaevc/wl-clipboard)
 - X11: xclip or xsel
 
-cpath runs `wl-copy` when `WAYLAND_DISPLAY` is set, and otherwise `xclip` or
-`xsel` when `DISPLAY` is set. These tools keep running in the background to
-serve the clipboard, since on both X11 and Wayland whoever owns the clipboard
-has to stay alive to answer pastes. On Debian and Ubuntu, install them with
-`apt install wl-clipboard` or `apt install xclip`.
+cpath uses `wl-copy` when `WAYLAND_DISPLAY` is set, and `xclip` or `xsel`
+when `DISPLAY` is set, in that order. If a tool fails, the next available one
+is tried, so on a Wayland session with XWayland a failing `wl-copy` falls back
+to `xclip`. An error is reported only if every tool fails.
+
+These tools keep running in the background to serve the clipboard, since on
+both X11 and Wayland whoever owns the clipboard has to stay alive to answer
+pastes. On Debian and Ubuntu, install them with `apt install wl-clipboard` or
+`apt install xclip`.
 
 ## Install
 

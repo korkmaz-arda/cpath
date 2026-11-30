@@ -40,14 +40,16 @@ The clipboard is set through
 .BR wl\-copy (1)
 when
 .B WAYLAND_DISPLAY
-is set, and otherwise through
+is set, and through
 .BR xclip (1)
 or
 .BR xsel (1)
 when
 .B DISPLAY
 is set.
-The first tool found is used.
+The tools are tried in that order, skipping any that are not installed.
+If one fails, the next is tried, and cpath reports an error only if all of
+them fail.
 Only the CLIPBOARD selection is set, not PRIMARY.
 .SH OPTIONS
 .TP
