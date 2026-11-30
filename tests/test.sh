@@ -114,7 +114,12 @@ ln -s nowhere dangling
 nl=$(printf 'new\nline')
 esc=$(printf 'esc\033[31m')
 c1=$(printf 'csi\302\233')
-touch "$nl" "$esc" "$c1"
+raw=$(printf 'raw\233')         # C1 CSI as a raw byte
+overlong=$(printf 'ol\340\202\233') # CSI in an overlong UTF-8 form
+cut=$(printf 'cut\342\233')     # a truncated UTF-8 character
+euro=$(printf 'euro\342\202\254') # U+20AC: 0x82 inside a UTF-8 character
+latin1=$(printf 'caf\351')       # Latin-1: not UTF-8, not a control
+touch "$nl" "$esc" "$c1" "$raw" "$overlong" "$cut" "$euro" "$latin1"
 cd "$tmp" || exit 1
 
 w=$work
@@ -163,6 +168,14 @@ fails "escape refused" 1 "esc?[31m: path contains control characters" "$esc"
 fails "C1 refused" 1 "csi?: path contains control characters" "$c1"
 copies "newline allowed" "$w/$nl" --allow-control-chars "$nl"
 copies "option after path" "$w/$esc" "$esc" --allow-control-chars
+fails "raw C1 byte refused" 1 "raw?: path contains control characters" "$raw"
+fails "overlong C1 refused" 1 "path contains control characters" "$overlong"
+fails "C1 byte after truncated UTF-8 refused" 1 \
+	"path contains control characters" "$cut"
+copies "raw C1 byte allowed" "$w/$raw" --allow-control-chars "$raw"
+copies "UTF-8 continuation bytes accepted" "$w/$euro" "$euro"
+copies "Latin-1 byte accepted" "$w/$latin1" "$latin1"
+fails "UTF-8 kept in messages" 1 "ünïcødé 文件/missing: " "ünïcødé 文件/missing"
 
 # Invalid paths
 fails "missing file" 1 "missing: No such file or directory" missing

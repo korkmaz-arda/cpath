@@ -72,7 +72,9 @@ the request.
 When there is no display, copy through the terminal with OSC 52.
 .TP
 .B \-\-allow\-control\-chars
-Copy the path even if it contains control characters (C0, DEL or C1).
+Copy the path even if it contains control characters: C0, DEL or C1,
+the last in UTF-8 or as a single byte, which a terminal using an 8-bit
+encoding reads as C1.
 .TP
 .BR \-h ", " \-\-help
 Print usage and exit.

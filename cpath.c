@@ -56,14 +56,46 @@ static const char help[] = USAGE
 	"  -V, --version          print the version and exit\n";
 
 /*
- * Return the length of the control character at s, or 0 if there is none.
- * Covers C0, DEL and C1, the last encoded as UTF-8.
+ * Return the length of the UTF-8 character at s, or 1 if s does not start a
+ * well-formed one: an overlong form, a surrogate, a code point above
+ * U+10FFFF or a truncated sequence. Its bytes are then taken one at a time.
+ */
+static size_t char_len(const char *s)
+{
+	const unsigned char *u = (const unsigned char *)s;
+	unsigned char lo = 0x80, hi = 0xbf;
+	size_t n;
+
+	if (u[0] < 0xc2 || u[0] > 0xf4)
+		return 1;
+	n = u[0] < 0xe0 ? 2 : u[0] < 0xf0 ? 3 : 4;
+	if (u[0] == 0xe0)
+		lo = 0xa0;
+	else if (u[0] == 0xed)
+		hi = 0x9f;
+	else if (u[0] == 0xf0)
+		lo = 0x90;
+	else if (u[0] == 0xf4)
+		hi = 0x8f;
+	if (u[1] < lo || u[1] > hi)
+		return 1;
+	for (size_t i = 2; i < n; i++)
+		if (u[i] < 0x80 || u[i] > 0xbf)
+			return 1;
+	return n;
+}
+
+/*
+ * Return the length of the control character starting the character at s,
+ * or 0 if it is not one. Covers C0, DEL and C1, the last both encoded as
+ * UTF-8 and as a raw byte 0x80-0x9f outside a UTF-8 character, which a
+ * terminal using an 8-bit encoding reads as C1.
  */
 static size_t control_len(const char *s)
 {
 	unsigned char c = (unsigned char)s[0];
 
-	if (c < 0x20 || c == 0x7f)
+	if (c < 0x20 || c == 0x7f || (c >= 0x80 && c <= 0x9f))
 		return 1;
 	if (c == 0xc2 && (unsigned char)s[1] >= 0x80 &&
 	    (unsigned char)s[1] <= 0x9f)
@@ -73,7 +105,7 @@ static size_t control_len(const char *s)
 
 static bool has_control(const char *s)
 {
-	for (; *s; s++)
+	for (; *s; s += char_len(s))
 		if (control_len(s))
 			return true;
 	return false;
@@ -90,8 +122,14 @@ static void report(const char *subject, const char *message)
 	if (subject) {
 		for (const char *s = subject; *s;) {
 			size_t n = control_len(s);
-			fputc(n ? '?' : *s, stderr);
-			s += n ? n : 1;
+
+			if (n) {
+				fputc('?', stderr);
+			} else {
+				n = char_len(s);
+				fwrite(s, 1, n, stderr);
+			}
+			s += n;
 		}
 		fputs(": ", stderr);
 	}
