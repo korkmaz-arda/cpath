@@ -24,11 +24,7 @@ XDG_RUNTIME_DIR=$(mktemp -d)
 export XDG_RUNTIME_DIR
 unset WAYLAND_DISPLAY DISPLAY
 pids=
-cleanup() {
-	for pid in $pids; do kill "$pid" 2>/dev/null || :; done
-	rm -rf "$XDG_RUNTIME_DIR"
-}
-trap cleanup EXIT
+trap 'kill $pids 2>/dev/null; rm -rf "$XDG_RUNTIME_DIR"' EXIT
 log="$XDG_RUNTIME_DIR/log"
 
 case $session in
@@ -75,12 +71,31 @@ gnome*)
 esac
 
 if [ "$session" = gnome ]; then
-	python3 "$(dirname "$0")/mutter-keyboard.py" >"$XDG_RUNTIME_DIR/keyboard" &
+	python3 "$(dirname "$0")/mutter-keyboard.py" >"$XDG_RUNTIME_DIR/keyboard" 2>&1 &
 	pids="$pids $!"
+	# The keyboard reaches the Wayland seat asynchronously: wait until the
+	# seat announces it, as capability bit 2.
+	keyboard=
 	for _ in $(seq 100); do
-		[ -s "$XDG_RUNTIME_DIR/keyboard" ] && break
+		caps=$(WAYLAND_DEBUG=1 timeout 5 wl-paste --list-types 2>&1 |
+			sed -n 's/.*wl_seat@[0-9]*\.capabilities(\([0-9]*\)).*/\1/p')
+		if [ $((${caps:-0} & 2)) -ne 0 ]; then
+			keyboard=yes
+			break
+		fi
 		sleep 0.1
 	done
+	if [ -z "$keyboard" ]; then
+		echo "the GNOME session has no keyboard:" >&2
+		cat "$XDG_RUNTIME_DIR/keyboard" "$log" >&2
+		exit 1
+	fi
 fi
 
-"$@"
+status=0
+"$@" || status=$?
+if [ "$status" -ne 0 ]; then
+	echo "--- $session log:" >&2
+	cat "$log" >&2
+fi
+exit "$status"
