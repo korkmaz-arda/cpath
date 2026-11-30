@@ -21,7 +21,9 @@ jobs:
       - name: Build
         run: make CC=${{ matrix.cc }} CFLAGS='-O2 -fstack-protector-strong -fPIE -Werror'
       - name: Changelog has an entry for this version
-        run: grep -qx "## $(./cpath --version | cut -d ' ' -f 2)" CHANGELOG.md
+        run: |
+          version=$(./cpath --version | cut -d ' ' -f 2)
+          grep -Eq "^## \\[?$version\\]?([ (]|$)" CHANGELOG.md
       - name: Test
         run: make test
       - name: Install and uninstall

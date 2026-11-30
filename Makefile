@@ -1,4 +1,7 @@
+# Updated by release-please: see Releasing in README.md.
+# x-release-please-start-version
 VERSION = 0.1.0
+# x-release-please-end
 
 PREFIX = /usr/local
 BINDIR = $(PREFIX)/bin

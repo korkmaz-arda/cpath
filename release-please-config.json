@@ -1,0 +1,14 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/v17.11.2/schemas/config.json",
+  "release-type": "simple",
+  "include-component-in-tag": false,
+  "bump-minor-pre-major": true,
+  "draft": true,
+  "force-tag-creation": true,
+  "bootstrap-sha": "3aadc7931e3f973b82bf4dcae60354dd8e78c25f",
+  "packages": {
+    ".": {
+      "extra-files": ["Makefile"]
+    }
+  }
+}

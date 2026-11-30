@@ -1,13 +1,14 @@
 name: release
 
-# Every push and pull request builds and checks the release artifacts. Only
-# a tag such as v0.1.0 publishes them, as a draft release: nothing is public
-# until the draft is published by hand.
+# Every push and pull request builds and checks the release artifacts. On
+# main, once they pass, release-please keeps a release pull request up to
+# date from the Conventional Commits since the last release. Merging that
+# pull request creates a draft release and its tag; the publish job then
+# attaches the checked artifacts and publishes it.
 
 on:
   push:
     branches: [main]
-    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
   pull_request:
 
 permissions: {}
@@ -58,9 +59,6 @@ jobs:
             echo "DEB_VERSION=$version-1"
             echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)"
           } >>"$GITHUB_ENV"
-          case $GITHUB_REF in
-          refs/tags/*) test "v$version" = "$GITHUB_REF_NAME" ;;
-          esac
       - name: Tarball
         run: |
           name="cpath-$VERSION-$ARCH-linux"
@@ -193,12 +191,31 @@ jobs:
           sh -c "dnf install -yq diffutils util-linux-script >/dev/null &&
           tar -xzf /dist/cpath-*-$ARCH-linux.tar.gz -C /tmp && sh tests/test.sh /tmp/cpath-*/cpath"
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
+  release-please:
+    if: github.event_name == 'push'
     needs: [build, reproducible, distros]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      pull-requests: write
+    concurrency: release-please
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+
+  publish:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.release-please.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -208,24 +225,24 @@ jobs:
           pattern: '*-1'
           path: dist
           merge-multiple: true
-      - name: Release notes
+      # The artifacts were built from this commit, so the release must be
+      # too. They differ if the release pull request was merged in a commit
+      # whose checks failed and a later push created the release.
+      - name: Check the tag and the version
         run: |
-          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p = ($2 == v); next} p' CHANGELOG.md >notes.md
-          test -s notes.md || { echo "CHANGELOG.md has no entry for $GITHUB_REF_NAME"; exit 1; }
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$TAG" = "v$(sed -n 's/^VERSION = //p' Makefile)"
       - name: Source tarball
         run: make dist && mv cpath-*.tar.gz dist/
-      - name: Create draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Upload the artifacts
         run: |
           cd dist
           sha256sum -- *.tar.gz *.deb >SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "cpath ${GITHUB_REF_NAME#v}" --notes-file ../notes.md -- *.tar.gz *.deb SHA256SUMS
+          gh release upload "$TAG" -- *.tar.gz *.deb SHA256SUMS
       - name: Verify the uploaded assets
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/uploaded"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/uploaded"
           cd "$RUNNER_TEMP/uploaded"
           sha256sum -c SHA256SUMS
+      - name: Publish
+        run: gh release edit "$TAG" --title "cpath ${TAG#v}" --draft=false --latest

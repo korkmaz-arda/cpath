@@ -117,27 +117,47 @@ and with xsel) and a Wayland session (headless sway with wl-clipboard).
 
 ## Releasing
 
-The version lives only in the Makefile, and CI checks that `CHANGELOG.md` has
-an entry for it. Changes waiting for a release are listed under
-`## Unreleased`. To release, set `VERSION`, rename that heading to the
-version, commit, then tag and push:
+Releases are automated with
+[release-please](https://github.com/googleapis/release-please) and need
+[Conventional Commits](https://www.conventionalcommits.org/):
 
-```
-git tag -a v0.1.0 -m "cpath 0.1.0"
-git push origin v0.1.0
-```
+- `fix: ...` and `perf: ...` release a patch version, and `feat: ...` a
+  minor one.
+- `feat!: ...`, or a `BREAKING CHANGE:` footer, marks a breaking change. Before
+  1.0.0 that releases a minor version too.
+- `docs:`, `test:`, `ci:`, `build:`, `refactor:` and `chore:` commits are not
+  released on their own.
 
-Every push and pull request builds the release artifacts and checks them:
-static x86_64 and aarch64 binaries, packaged as tarballs and `.deb`s. The
-workflow checks that the binaries are static and lints the `.deb`s with
-lintian. It runs the test suite against the unpacked tarball, against the
-installed package on Debian, and against the tarball on Alpine and Fedora. It
-also builds everything a second time on a separate runner and compares the
-checksums. A tag also checks that it matches the version, then creates a
-draft GitHub release with the artifacts, a source tarball (the same one
-`make dist` produces), `SHA256SUMS` and the changelog entry. Finally it
-downloads the uploaded assets and checks them against `SHA256SUMS`. Nothing
-is public until you publish the draft.
+After each push to main, release-please keeps a release pull request open.
+It bumps `VERSION` in the Makefile and adds the new commits to
+`CHANGELOG.md`. Neither file is edited by hand. Merging that pull request
+releases the version:
+
+1. release-please creates the tag and a draft release with the changelog
+   entry.
+2. The workflow checks that the tag points at the commit it built and
+   matches `VERSION`.
+3. It uploads the artifacts, a source tarball (the same one `make dist`
+   produces) and `SHA256SUMS`.
+4. It downloads them again, checks them against `SHA256SUMS`, and publishes
+   the release.
+
+Every push and pull request builds the release artifacts and checks them,
+and a release goes ahead only once those checks pass on the merge commit:
+
+- The binaries are static, for x86_64 and aarch64, packaged as tarballs and
+  `.deb`s.
+- lintian checks the `.deb`s.
+- The test suite runs against the unpacked tarball, against the installed
+  package on Debian, and against the tarball on Alpine and Fedora.
+- Everything is built a second time on a separate runner and must give the
+  same checksums.
+
+The release pull request is opened with the workflow's own token, so GitHub
+does not run CI on it. Its changes are checked after the merge, before
+anything is published. For release-please to open it, the repository needs
+**Settings → Actions → General → Allow GitHub Actions to create and approve
+pull requests**.
 
 ## Limitations
 
