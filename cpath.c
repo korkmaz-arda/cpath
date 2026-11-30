@@ -273,6 +273,22 @@ static bool run_tool(const char *file, char *const argv[], const char *text)
 	return false;
 }
 
+/*
+ * Make sure descriptors 0, 1 and 2 are open, so that nothing opened later,
+ * such as the pipe to a clipboard tool, can take one of their numbers and
+ * then receive diagnostics or be duplicated onto itself.
+ */
+static void open_standard_fds(void)
+{
+	int fd;
+
+	do
+		fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+	while (fd >= 0 && fd <= 2);
+	if (fd > 2)
+		close(fd);
+}
+
 static bool copy(const char *text)
 {
 	bool display = false;
@@ -304,6 +320,8 @@ int main(int argc, char *argv[])
 	bool allow_control = false;
 	bool options = true;
 	const char *arg = NULL;
+
+	open_standard_fds();
 
 	for (int i = 1; i < argc; i++) {
 		const char *a = argv[i];

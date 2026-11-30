@@ -237,6 +237,32 @@ tool_fails STUB_EXIT "exited with status 1"
 tool_fails STUB_EARLY "exited with status 3"
 tool_fails STUB_KILL "killed by signal 9"
 
+# Closed standard descriptors. Output to them is lost, so only the status
+# and the clipboard are checked.
+run_closed() {
+	(cd "$work" && exec env -u WAYLAND_DISPLAY CLIP="$clip" PATH="$stubs" \
+		DISPLAY=:0 "$bin" "$@")
+}
+closed() {
+	total=$((total + 1))
+	if [ "$status" -ne "$2" ]; then
+		fail "$1" "expected status $2, got $status"
+	elif [ "$2" -eq 0 ] && ! printf '%s' "$w/file" | cmp -s - "$clip"; then
+		fail "$1" "got: $(cat "$clip" 2>&1)"
+	fi
+	rm -f "$clip"
+}
+run_closed file <&-; status=$?
+closed "stdin closed" 0
+run_closed file >&-; status=$?
+closed "stdout closed" 0
+run_closed file 2>&-; status=$?
+closed "stderr closed" 0
+run_closed file <&- >&- 2>&-; status=$?
+closed "all standard descriptors closed" 0
+run_closed missing 2>&-; status=$?
+closed "error with stderr closed" 1
+
 # The stub leaves a background process holding whatever stdout and stderr
 # it was given; a capture must not wait for it.
 total=$((total + 1))
