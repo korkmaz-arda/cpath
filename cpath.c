@@ -1,0 +1,361 @@
+/*
+ * cpath - copy the absolute path of a file to the clipboard
+ *
+ * The clipboard is set through wl-copy, xclip or xsel. On both X11 and
+ * Wayland the owner of the clipboard has to stay alive to answer paste
+ * requests; those tools fork into the background to do that, so cpath
+ * itself can exit immediately.
+ */
+
+#define _GNU_SOURCE /* pipe2, strchrnul */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#ifndef VERSION
+#define VERSION "unknown"
+#endif
+
+#define DEFAULT_PATH "/usr/local/bin:/usr/bin:/bin"
+
+extern char **environ;
+
+/* Clipboard tools in order of preference, each tied to its display. */
+static const struct {
+	const char *display;
+	char *const argv[5];
+} tools[] = {
+	{"WAYLAND_DISPLAY", {"wl-copy", "--type", "text/plain", NULL}},
+	{"DISPLAY", {"xclip", "-selection", "clipboard", "-in", NULL}},
+	{"DISPLAY", {"xsel", "--clipboard", "--input", NULL}},
+};
+
+#define USAGE "usage: cpath [--allow-control-chars] [--] <path>\n"
+
+static const char help[] = USAGE
+	"\n"
+	"Copy the absolute path of <path> to the clipboard.\n"
+	"\n"
+	"options:\n"
+	"  --allow-control-chars  copy paths that contain control characters\n"
+	"  -h, --help             print this help and exit\n"
+	"  -V, --version          print the version and exit\n";
+
+/*
+ * Return the length of the control character at s, or 0 if there is none.
+ * Covers C0, DEL and C1, the last encoded as UTF-8.
+ */
+static size_t control_len(const char *s)
+{
+	unsigned char c = (unsigned char)s[0];
+
+	if (c < 0x20 || c == 0x7f)
+		return 1;
+	if (c == 0xc2 && (unsigned char)s[1] >= 0x80 &&
+	    (unsigned char)s[1] <= 0x9f)
+		return 2;
+	return 0;
+}
+
+static bool has_control(const char *s)
+{
+	for (; *s; s++)
+		if (control_len(s))
+			return true;
+	return false;
+}
+
+/*
+ * Print "cpath: subject: message" to stderr. The subject usually comes from
+ * the command line or the filesystem, so control characters in it are
+ * replaced to keep it from sending escape sequences to the terminal.
+ */
+static void report(const char *subject, const char *message)
+{
+	fputs("cpath: ", stderr);
+	if (subject) {
+		for (const char *s = subject; *s;) {
+			size_t n = control_len(s);
+			fputc(n ? '?' : *s, stderr);
+			s += n ? n : 1;
+		}
+		fputs(": ", stderr);
+	}
+	fprintf(stderr, "%s\n", message);
+}
+
+static int print(const char *s)
+{
+	if (fputs(s, stdout) == EOF || fflush(stdout) == EOF) {
+		report("stdout", strerror(errno));
+		return 1;
+	}
+	return 0;
+}
+
+static void *xmalloc(size_t size)
+{
+	void *p = malloc(size);
+
+	if (!p) {
+		report(NULL, strerror(ENOMEM));
+		exit(1);
+	}
+	return p;
+}
+
+/* Join the first dirlen bytes of dir and name with exactly one slash. */
+static char *join(const char *dir, size_t dirlen, const char *name)
+{
+	bool slash = dirlen > 0 && dir[dirlen - 1] == '/';
+	size_t namelen = strlen(name);
+	char *s = xmalloc(dirlen + !slash + namelen + 1);
+
+	memcpy(s, dir, dirlen);
+	if (!slash)
+		s[dirlen++] = '/';
+	memcpy(s + dirlen, name, namelen + 1);
+	return s;
+}
+
+/*
+ * Return the canonical absolute path of the entry named by arg, or NULL with
+ * errno set. A symbolic link in the final component is the entry the user
+ * named, so it is kept as is and only the directory containing it is
+ * resolved. Everything else, including "..", is resolved by realpath(3).
+ */
+static char *resolve(const char *arg)
+{
+	struct stat st;
+
+	if (lstat(arg, &st) != 0)
+		return NULL;
+	if (!S_ISLNK(st.st_mode))
+		return realpath(arg, NULL);
+
+	const char *slash = strrchr(arg, '/');
+	const char *name = slash ? slash + 1 : arg;
+	char *dir = slash ? strndup(arg, (size_t)(name - arg)) : strdup(".");
+	if (!dir)
+		return NULL;
+
+	char *realdir = realpath(dir, NULL);
+	free(dir);
+	if (!realdir)
+		return NULL;
+
+	char *path = join(realdir, strlen(realdir), name);
+	free(realdir);
+	return path;
+}
+
+/*
+ * Find an executable regular file in PATH. Relative entries, including the
+ * empty entry that traditionally means ".", are skipped so that a tool is
+ * never picked up from the current directory.
+ */
+static char *find_program(const char *name)
+{
+	const char *path = getenv("PATH");
+
+	if (!path || !*path)
+		path = DEFAULT_PATH;
+
+	for (const char *dir = path;; dir++) {
+		const char *end = strchrnul(dir, ':');
+
+		if (*dir == '/') {
+			char *file = join(dir, (size_t)(end - dir), name);
+			struct stat st;
+
+			if (stat(file, &st) == 0 && S_ISREG(st.st_mode) &&
+			    access(file, X_OK) == 0)
+				return file;
+			free(file);
+		}
+		if (!*end)
+			return NULL;
+		dir = end;
+	}
+}
+
+/*
+ * Start a tool reading from the pipe end input. Its output goes to
+ * /dev/null: the background process it leaves behind would otherwise hold
+ * the caller's stdout and stderr open, and a command such as $(cpath file)
+ * would hang until the clipboard changes owner.
+ */
+static int spawn(pid_t *pid, const char *file, char *const argv[], int input)
+{
+	posix_spawn_file_actions_t fa;
+	int err = posix_spawn_file_actions_init(&fa);
+
+	if (err)
+		return err;
+	if (!(err = posix_spawn_file_actions_adddup2(&fa, input, 0)) &&
+	    !(err = posix_spawn_file_actions_addopen(&fa, 1, "/dev/null",
+						     O_WRONLY, 0)) &&
+	    !(err = posix_spawn_file_actions_adddup2(&fa, 1, 2)))
+		err = posix_spawn(pid, file, &fa, NULL, argv, environ);
+	posix_spawn_file_actions_destroy(&fa);
+	return err;
+}
+
+static int write_all(int fd, const char *buf, size_t len)
+{
+	while (len > 0) {
+		ssize_t n = write(fd, buf, len);
+
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			return -1;
+		}
+		buf += n;
+		len -= (size_t)n;
+	}
+	return 0;
+}
+
+/* Run a clipboard tool with text as its standard input. */
+static bool run_tool(const char *file, char *const argv[], const char *text)
+{
+	int fds[2];
+
+	if (pipe2(fds, O_CLOEXEC) != 0) {
+		report(argv[0], strerror(errno));
+		return false;
+	}
+
+	pid_t pid;
+	int err = spawn(&pid, file, argv, fds[0]);
+	close(fds[0]);
+	if (err) {
+		close(fds[1]);
+		report(argv[0], strerror(err));
+		return false;
+	}
+
+	/* A tool that exits early is diagnosed by its status, not SIGPIPE. */
+	signal(SIGPIPE, SIG_IGN);
+	int write_err = write_all(fds[1], text, strlen(text)) ? errno : 0;
+	close(fds[1]);
+
+	int status;
+	while (waitpid(pid, &status, 0) < 0) {
+		if (errno != EINTR) {
+			report(argv[0], strerror(errno));
+			return false;
+		}
+	}
+
+	char msg[64];
+	if (WIFSIGNALED(status))
+		snprintf(msg, sizeof msg, "killed by signal %d",
+			 WTERMSIG(status));
+	else if (WEXITSTATUS(status) != 0)
+		snprintf(msg, sizeof msg, "exited with status %d",
+			 WEXITSTATUS(status));
+	else if (write_err)
+		snprintf(msg, sizeof msg, "%s", strerror(write_err));
+	else
+		return true;
+	report(argv[0], msg);
+	return false;
+}
+
+static bool copy(const char *text)
+{
+	bool display = false;
+
+	for (size_t i = 0; i < sizeof tools / sizeof tools[0]; i++) {
+		const char *value = getenv(tools[i].display);
+
+		if (!value || !*value)
+			continue;
+		display = true;
+
+		char *file = find_program(tools[i].argv[0]);
+		if (file) {
+			bool ok = run_tool(file, tools[i].argv, text);
+			free(file);
+			return ok;
+		}
+	}
+
+	report(NULL, display ? "no clipboard tool found "
+			       "(install wl-clipboard, xclip or xsel)"
+			     : "no display found "
+			       "(WAYLAND_DISPLAY and DISPLAY are unset)");
+	return false;
+}
+
+int main(int argc, char *argv[])
+{
+	bool allow_control = false;
+	bool options = true;
+	const char *arg = NULL;
+
+	for (int i = 1; i < argc; i++) {
+		const char *a = argv[i];
+
+		if (options && a[0] == '-' && a[1] != '\0') {
+			if (strcmp(a, "--") == 0) {
+				options = false;
+			} else if (strcmp(a, "--allow-control-chars") == 0) {
+				allow_control = true;
+			} else if (strcmp(a, "-h") == 0 ||
+				   strcmp(a, "--help") == 0) {
+				return print(help);
+			} else if (strcmp(a, "-V") == 0 ||
+				   strcmp(a, "--version") == 0) {
+				return print("cpath " VERSION "\n");
+			} else {
+				report(a, "unknown option");
+				fputs(USAGE, stderr);
+				return 2;
+			}
+		} else if (arg) {
+			report(NULL, "too many arguments");
+			fputs(USAGE, stderr);
+			return 2;
+		} else {
+			arg = a;
+		}
+	}
+
+	if (!arg) {
+		report(NULL, "missing path");
+		fputs(USAGE, stderr);
+		return 2;
+	}
+	if (!*arg) {
+		report(NULL, "empty path");
+		return 1;
+	}
+
+	char *path = resolve(arg);
+	if (!path) {
+		report(arg, strerror(errno));
+		return 1;
+	}
+	if (!allow_control && has_control(path)) {
+		report(arg, "path contains control characters "
+			    "(use --allow-control-chars to copy it)");
+		free(path);
+		return 1;
+	}
+
+	bool ok = copy(path);
+	free(path);
+	return ok ? 0 : 1;
+}

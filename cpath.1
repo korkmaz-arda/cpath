@@ -1,0 +1,105 @@
+.TH CPATH 1 2026-11-29 cpath
+.SH NAME
+cpath \- copy the absolute path of a file to the clipboard
+.SH SYNOPSIS
+.B cpath
+.RB [ \-\-allow\-control\-chars ]
+.RB [ \-\- ]
+.I path
+.br
+.B cpath
+.BR \-h | \-\-help | \-V | \-\-version
+.SH DESCRIPTION
+.B cpath
+resolves
+.I path
+to an absolute, canonical path and copies it to the clipboard.
+The clipboard receives the path exactly, with no quoting and no trailing
+newline.
+Nothing is printed on success.
+.PP
+.I path
+must exist.
+It may name any type of file, including a directory.
+Every
+.BR . ,
+.B ..
+and symbolic link is resolved, except a symbolic link in the final
+component: that link is the file being named, so it is copied as is and
+only the directory containing it is resolved.
+A path ending in a slash is resolved in full.
+Relative paths are resolved against the physical working directory, so a
+symbolically linked directory shown by the shell in
+.B $PWD
+appears under its real location.
+.PP
+A path containing control characters is refused, because pasting it into
+a terminal could run commands.
+.PP
+The clipboard is set through
+.BR wl\-copy (1)
+when
+.B WAYLAND_DISPLAY
+is set, and otherwise through
+.BR xclip (1)
+or
+.BR xsel (1)
+when
+.B DISPLAY
+is set.
+The first tool found is used.
+Only the CLIPBOARD selection is set, not PRIMARY.
+.SH OPTIONS
+.TP
+.B \-\-allow\-control\-chars
+Copy the path even if it contains control characters (C0, DEL or C1).
+.TP
+.BR \-h ", " \-\-help
+Print usage and exit.
+.TP
+.BR \-V ", " \-\-version
+Print the version and exit.
+.TP
+.B \-\-
+End option processing, for paths that begin with
+.BR \- .
+.SH EXIT STATUS
+.TP
+.B 0
+The path was copied.
+.TP
+.B 1
+The path could not be resolved, was refused, or could not be copied.
+.TP
+.B 2
+Invalid usage.
+.SH ENVIRONMENT
+.TP
+.B WAYLAND_DISPLAY
+Selects
+.BR wl\-copy .
+.TP
+.B DISPLAY
+Selects
+.B xclip
+or
+.BR xsel .
+.TP
+.B PATH
+Searched for the clipboard tool.
+Relative entries are ignored.
+If unset,
+.I /usr/local/bin:/usr/bin:/bin
+is used.
+.SH EXAMPLES
+.EX
+$ cpath notes.txt
+$ cpath ../src
+$ cpath "dir with spaces/file"
+$ cpath \-\- \-file
+.EE
+.SH SEE ALSO
+.BR realpath (1),
+.BR wl\-copy (1),
+.BR xclip (1),
+.BR xsel (1)

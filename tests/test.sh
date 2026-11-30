@@ -1,0 +1,251 @@
+#!/bin/sh
+# Tests for cpath. Stub clipboard tools record what they receive, so no
+# display server is needed; tests/clipboard.sh covers the real tools.
+#
+# usage: tests/test.sh ./cpath
+
+set -u
+
+bin=$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+tmp=$(cd "$tmp" && pwd -P)
+
+clip=$tmp/clipboard
+stubs=$tmp/stubs
+work=$tmp/work
+mkdir "$stubs" "$work" "$tmp/empty"
+
+# The stub saves its name, arguments and input. STUB_EXIT, STUB_EARLY and
+# STUB_KILL make it fail; it also leaves a background process writing to
+# its stdout, like the real tools do.
+cat >"$stubs/stub" <<'EOF'
+#!/bin/sh
+PATH=/usr/bin:/bin
+[ -n "${STUB_EARLY:-}" ] && exit 3
+[ -n "${STUB_KILL:-}" ] && kill -9 $$
+printf '%s\n' "${0##*/} $*" >"$CLIP.argv"
+cat >"$CLIP"
+(sleep 1; echo leaked; echo leaked >&2) &
+exit "${STUB_EXIT:-0}"
+EOF
+chmod +x "$stubs/stub"
+for tool in wl-copy xclip xsel; do
+	ln -s stub "$stubs/$tool"
+done
+
+failures=0
+total=0
+
+# run ARGS...: run cpath in $work with the environment set by $path,
+# $display and $wayland; sets $status, $out and $err.
+path=$stubs
+display=:0
+wayland=
+run() {
+	rm -f "$clip" "$clip.argv"
+	(
+		cd "$work" || exit 99
+		unset WAYLAND_DISPLAY DISPLAY
+		[ -n "$display" ] && export DISPLAY="$display"
+		[ -n "$wayland" ] && export WAYLAND_DISPLAY="$wayland"
+		CLIP=$clip PATH=$path exec "$bin" "$@"
+	) >"$tmp/out" 2>"$tmp/err"
+	status=$?
+	out=$(cat "$tmp/out")
+	err=$(cat "$tmp/err")
+}
+
+fail() {
+	failures=$((failures + 1))
+	printf 'FAIL: %s\n' "$1"
+	shift
+	printf '      %s\n' "$@"
+}
+
+# copies NAME EXPECTED ARGS...: cpath succeeds silently and the clipboard
+# holds exactly EXPECTED.
+copies() {
+	name=$1 expected=$2
+	shift 2
+	total=$((total + 1))
+	run "$@"
+	if [ "$status" -ne 0 ] || [ -n "$out$err" ]; then
+		fail "$name" "status $status" "stdout: $out" "stderr: $err"
+	elif ! printf '%s' "$expected" | cmp -s - "$clip"; then
+		fail "$name" "expected: $expected" "got: $(cat "$clip" 2>&1)"
+	fi
+}
+
+# fails NAME STATUS MESSAGE ARGS...: cpath exits with STATUS, writes MESSAGE
+# to stderr and nothing to stdout, and does not touch the clipboard.
+fails() {
+	name=$1 expected=$2 message=$3
+	shift 3
+	total=$((total + 1))
+	run "$@"
+	if [ "$status" -ne "$expected" ]; then
+		fail "$name" "expected status $expected, got $status" "stderr: $err"
+	elif [ -n "$out" ] || [ -e "$clip" ]; then
+		fail "$name" "unexpected output or clipboard write"
+	else
+		case $err in
+		*"$message"*) ;;
+		*) fail "$name" "expected stderr to contain: $message" "got: $err" ;;
+		esac
+	fi
+}
+
+cd "$work" || exit 1
+mkdir -p "sub/dir" "with space" "realdir" "ünïcødé 文件"
+touch file "sub/dir/file" "with space/file name" "realdir/file" \
+	"ünïcødé 文件/ß.txt" ./-dash "it's \"quoted\" \$HOME *"
+: >-  # touch treats "-" as stdout
+ln -s file link
+ln -s realdir linkdir
+ln -s nowhere dangling
+nl=$(printf 'new\nline')
+esc=$(printf 'esc\033[31m')
+c1=$(printf 'csi\302\233')
+touch "$nl" "$esc" "$c1"
+cd "$tmp" || exit 1
+
+w=$work
+
+# Path resolution
+copies "relative file" "$w/file" file
+copies "nested file" "$w/sub/dir/file" sub/dir/file
+copies "parent references" "$w/file" sub/dir/../../file
+copies "dot components" "$w/sub/dir/file" ./sub/./dir/file
+copies "repeated slashes" "$w/sub/dir/file" sub//dir///file
+copies "absolute path" "$w/sub/dir/file" "$w/sub/dir/file"
+copies "directory" "$w/sub/dir" sub/dir
+copies "trailing slash" "$w/sub/dir" sub/dir/
+copies "current directory" "$w" .
+copies "parent directory" "$tmp" ..
+copies "root" "/" /
+copies "spaces" "$w/with space/file name" "with space/file name"
+copies "unicode" "$w/ünïcødé 文件/ß.txt" "ünïcødé 文件/ß.txt"
+copies "shell metacharacters" "$w/it's \"quoted\" \$HOME *" \
+	"it's \"quoted\" \$HOME *"
+copies "leading dash after --" "$w/-dash" -- -dash
+copies "lone dash is a path" "$w/-" -
+
+# Symbolic links
+copies "symlink is kept" "$w/link" link
+copies "symlink in absolute path" "$w/link" "$w/link"
+copies "dangling symlink" "$w/dangling" dangling
+copies "symlinked directory is kept" "$w/linkdir" linkdir
+copies "symlinked parent is resolved" "$w/realdir/file" linkdir/file
+copies "symlink with trailing slash" "$w/realdir" linkdir/
+copies "symlink then .." "$w" linkdir/..
+copies "symlink after .." "$w/link" sub/../link
+
+# Control characters
+fails "newline refused" 1 "new?line: path contains control characters" "$nl"
+fails "escape refused" 1 "esc?[31m: path contains control characters" "$esc"
+fails "C1 refused" 1 "csi?: path contains control characters" "$c1"
+copies "newline allowed" "$w/$nl" --allow-control-chars "$nl"
+copies "option after path" "$w/$esc" "$esc" --allow-control-chars
+
+# Invalid paths
+fails "missing file" 1 "missing: No such file or directory" missing
+fails "not a directory" 1 "file/x: Not a directory" file/x
+fails "empty path" 1 "empty path" ""
+fails "missing name in output is masked" 1 "a?b: No such" "$(printf 'a\tb')"
+long=$(printf '%05000d' 0 | tr 0 a)
+fails "overlong name" 1 "name too long" "$long"
+
+# Usage
+fails "no arguments" 2 "missing path"
+fails "two arguments" 2 "too many arguments" file file
+fails "unknown option" 2 "--bogus: unknown option" --bogus
+fails "unknown short option" 2 "-x: unknown option" -x
+fails "leading dash without --" 2 "-dash: unknown option" -dash
+
+total=$((total + 1))
+run --help
+case $status:$out in
+0:usage:*) ;;
+*) fail "--help" "status $status" "stdout: $out" ;;
+esac
+
+total=$((total + 1))
+run -V
+case $status:$out in
+0:"cpath "[0-9]*) ;;
+*) fail "-V" "status $status" "stdout: $out" ;;
+esac
+
+# Clipboard tools
+expect_tool() {
+	total=$((total + 1))
+	if [ "$(cat "$clip.argv" 2>/dev/null)" != "$2" ]; then
+		fail "$1" "expected: $2" "got: $(cat "$clip.argv" 2>&1)"
+	fi
+}
+
+copies "X11 uses xclip" "$w/file" file
+expect_tool "xclip arguments" "xclip -selection clipboard -in"
+
+wayland="wayland-0"
+copies "Wayland uses wl-copy" "$w/file" file
+expect_tool "wl-copy arguments" "wl-copy --type text/plain"
+
+mkdir "$tmp/xsel-only"
+ln -s ../stubs/stub "$tmp/xsel-only/xsel"
+path=$tmp/xsel-only
+copies "Wayland falls back to X11" "$w/file" file
+wayland=
+copies "xsel without xclip" "$w/file" file
+expect_tool "xsel arguments" "xsel --clipboard --input"
+
+path=$tmp/empty:$stubs
+copies "later PATH entries are searched" "$w/file" file
+path=$stubs
+
+display=
+fails "no display" 1 "no display found" file
+display=:0
+
+path=$tmp/empty
+fails "no tool installed" 1 "no clipboard tool found" file
+path=.:
+cp "$stubs/stub" "$work/xclip"
+fails "relative PATH entries are skipped" 1 "no clipboard tool found" file
+rm "$work/xclip"
+mkdir "$tmp/bad" "$tmp/bad/xclip"
+cp "$stubs/stub" "$tmp/bad/xsel"
+chmod -x "$tmp/bad/xsel"
+path=$tmp/bad
+fails "non-executables are skipped" 1 "no clipboard tool found" file
+path=$stubs
+
+# tool_fails VAR MESSAGE: with the stub failing as VAR says, cpath exits 1
+# with exactly MESSAGE about xclip.
+tool_fails() {
+	total=$((total + 1))
+	export "$1=1"
+	run file
+	unset "$1"
+	if [ "$status" -ne 1 ] || [ "$err" != "cpath: xclip: $2" ]; then
+		fail "$1" "status $status" "stderr: $err"
+	fi
+}
+
+tool_fails STUB_EXIT "exited with status 1"
+tool_fails STUB_EARLY "exited with status 3"
+tool_fails STUB_KILL "killed by signal 9"
+
+# The stub leaves a background process holding whatever stdout and stderr
+# it was given; a capture must not wait for it.
+total=$((total + 1))
+captured=$(cd "$work" &&
+	env -u WAYLAND_DISPLAY CLIP="$clip" PATH="$stubs" DISPLAY=:0 "$bin" file 2>&1)
+[ -z "$captured" ] || fail "command substitution" "captured: $captured"
+
+if [ "$failures" -ne 0 ]; then
+	printf '%d of %d tests failed\n' "$failures" "$total"
+	exit 1
+fi
+printf 'all %d tests passed\n' "$total"
