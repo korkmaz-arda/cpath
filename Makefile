@@ -1,4 +1,4 @@
-# Updated by release-please: see Releasing in README.md.
+# Updated by release-please: see Releasing in CONTRIBUTING.md.
 # x-release-please-start-version
 VERSION = 0.1.0
 # x-release-please-end
