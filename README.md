@@ -57,8 +57,9 @@ pastes. On Debian and Ubuntu, install them with `apt install wl-clipboard` or
 With no display, `cpath -o` (`--osc52`) copies through the terminal instead,
 using the OSC 52 escape sequence. The path then reaches the clipboard of the
 machine the terminal runs on, which is what you want over SSH. Terminals such
-as kitty, WezTerm, foot, Alacritty and xterm (with `allowWindowOps`) support
-it; VTE-based ones such as GNOME Terminal ignore it. Inside tmux, enable
+as kitty, WezTerm, foot and Alacritty support it. xterm supports it once
+`SetSelection` is removed from its `disallowedWindowOps` resource. VTE-based
+terminals such as GNOME Terminal ignore it. Inside tmux, enable
 `set -g set-clipboard on`. Terminals do not reply to OSC 52, so cpath cannot
 tell whether the copy worked. That is why it is off unless asked for.
 
@@ -112,8 +113,16 @@ sh tests/clipboard.sh ./cpath  # round trip through the real clipboard
 ```
 
 CI builds with gcc and clang and runs the tests, including under ASan and
-UBSan. It also runs the round trip against real X11 sessions (Xvfb with xclip
-and with xsel) and a Wayland session (headless sway with wl-clipboard).
+UBSan. It also copies through the real clipboard and reads the path back in
+headless sessions:
+
+- X11 (Xvfb), with xclip and with xsel.
+- sway, KDE (KWin) and GNOME (mutter), with wl-clipboard.
+- GNOME with wl-copy failing, falling back to xclip through XWayland.
+- `cpath -o` in xterm, tmux and foot: the terminal sets the clipboard.
+
+`tests/session.sh` starts these sessions, and `tests/osc52.sh` runs cpath in a
+terminal.
 
 ## Releasing
 
@@ -162,11 +171,10 @@ pull requests**.
 ## Limitations
 
 - Linux only.
-- Tested with xclip on GNOME (X11), with xclip and xsel on Xvfb, and with
-  wl-clipboard on sway. Not yet tested on GNOME or KDE Wayland sessions.
+- Tested by hand on a GNOME X11 desktop. Wayland desktops and OSC 52 are
+  tested in CI with headless compositors and terminals, not full desktop
+  sessions.
 - Only the clipboard is set, not the primary selection.
-- OSC 52 was tested only by checking the bytes cpath writes, not against
-  real terminals.
 - One path per invocation.
 
 ## License

@@ -67,16 +67,52 @@ jobs:
       - run: sudo apt-get install -y --no-install-recommends xclip
       - name: X11 with xclip
         run: xvfb-run -a sh tests/clipboard.sh ./cpath
-      - name: Wayland with wl-clipboard
+      - name: Wayland (sway) with wl-clipboard
+        run: sh tests/session.sh sway sh tests/clipboard.sh ./cpath
+
+  # Desktop compositors and terminal emulators, headless: the clipboard
+  # through GNOME and KDE, and OSC 52 through real terminals.
+  desktops:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth xclip wl-clipboard \
+            mutter xwayland python3-gi gir1.2-glib-2.0 kwin-wayland xterm tmux foot fonts-dejavu-core
+          # XWayland needs a writable socket directory.
+          sudo install -d -m 1777 /tmp/.X11-unix
+      - name: GNOME (mutter) with wl-clipboard
+        run: sh tests/session.sh gnome sh tests/clipboard.sh ./cpath
+      - name: GNOME, wl-copy failing, falls back to xclip through XWayland
         run: |
-          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
-          mkdir -m 700 "$XDG_RUNTIME_DIR"
-          WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c /dev/null &
-          for _ in $(seq 50); do
-            for socket in "$XDG_RUNTIME_DIR"/wayland-[0-9]; do
-              [ -S "$socket" ] && export WAYLAND_DISPLAY="${socket##*/}"
-            done
-            [ -n "${WAYLAND_DISPLAY:-}" ] && break
-            sleep 0.1
-          done
-          sh tests/clipboard.sh ./cpath
+          # Without a keyboard, wl-copy cannot set the clipboard in mutter.
+          touch "$RUNNER_TEMP/file"
+          if sh tests/session.sh gnome-nokbd env -u DISPLAY ./cpath "$RUNNER_TEMP/file"; then
+            echo "wl-copy worked without a keyboard: the fallback would not be tested"
+            exit 1
+          fi
+          sh tests/session.sh gnome-nokbd sh tests/clipboard.sh ./cpath xclip
+      - name: KDE (KWin) with wl-clipboard
+        run: sh tests/session.sh kde sh tests/clipboard.sh ./cpath
+      # xterm ignores OSC 52 by default. Users enable it by removing
+      # SetSelection from its disallowedWindowOps; this is the default list
+      # without it.
+      - name: OSC 52 in xterm
+        env:
+          OPS: 1,2,3,4,5,6,7,8,9,11,13,14,18,19,20,21,GetSelection,SetWinLines,SetXprop
+        run: |
+          xvfb-run -a sh tests/osc52.sh ./cpath xterm -xrm "XTerm*disallowedWindowOps: $OPS" -e
+      - name: OSC 52 in tmux, in xterm
+        env:
+          OPS: 1,2,3,4,5,6,7,8,9,11,13,14,18,19,20,21,GetSelection,SetWinLines,SetXprop
+        run: |
+          xvfb-run -a sh tests/osc52.sh ./cpath xterm -xrm "XTerm*disallowedWindowOps: $OPS" -e \
+            tmux -f tests/tmux.conf -L cpath-test new-session
+      # foot accepts OSC 52 only in a focused window, which needs a keyboard:
+      # KWin has one, headless sway does not.
+      - name: OSC 52 in foot, on KDE
+        run: sh tests/session.sh kde sh tests/osc52.sh ./cpath foot

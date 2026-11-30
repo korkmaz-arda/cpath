@@ -1,8 +1,9 @@
 #!/bin/sh
 # Copy a path through the real clipboard and read it back with the paste
-# tool matching the one cpath picks. Needs a running X11 or Wayland session.
+# tool matching the one cpath picks, or with PASTE (wl-paste, xclip or xsel)
+# if given. Needs a running X11 or Wayland session.
 #
-# usage: tests/clipboard.sh ./cpath
+# usage: tests/clipboard.sh ./cpath [PASTE]
 
 set -eu
 
@@ -17,16 +18,25 @@ expected="$(cd "$dir" && pwd -P)/file name.txt"
 
 (cd "$dir" && "$bin" "file name.txt")
 
-if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null; then
-	tool=wl-paste
-	wl-paste --no-newline >"$tmp/pasted"
-elif command -v xclip >/dev/null; then
-	tool=xclip
-	xclip -selection clipboard -out >"$tmp/pasted"
-else
-	tool=xsel
-	xsel --clipboard --output >"$tmp/pasted"
+tool=${2:-}
+if [ -z "$tool" ]; then
+	if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null; then
+		tool=wl-paste
+	elif command -v xclip >/dev/null; then
+		tool=xclip
+	else
+		tool=xsel
+	fi
 fi
+case $tool in
+wl-paste) wl-paste --no-newline >"$tmp/pasted" ;;
+xclip) xclip -selection clipboard -out >"$tmp/pasted" ;;
+xsel) xsel --clipboard --output >"$tmp/pasted" ;;
+*)
+	echo "unknown paste tool: $tool" >&2
+	exit 2
+	;;
+esac
 
 if printf '%s' "$expected" | cmp -s - "$tmp/pasted"; then
 	echo "clipboard round trip via $tool: ok"
